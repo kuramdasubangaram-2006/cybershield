@@ -76,6 +76,45 @@ def _severity_summary_chart(events):
     return drawing
 
 
+def _vendor_verdict_chart(stats):
+    """Draw vendor verdict counts without treating unavailable engines as clean."""
+    stats = stats if isinstance(stats, dict) else {}
+    malicious = max(0, int(stats.get("malicious", 0) or 0))
+    suspicious = max(0, int(stats.get("suspicious", 0) or 0))
+    harmless = max(0, int(stats.get("harmless", 0) or 0))
+    undetected = max(0, int(stats.get("undetected", 0) or 0))
+    total = sum(max(0, int(value or 0)) for value in stats.values() if isinstance(value, (int, float)))
+    other = max(0, total - malicious - suspicious - harmless - undetected)
+    rows = [
+        ("Malicious", malicious, colors.HexColor("#d64550")),
+        ("Suspicious", suspicious, colors.HexColor("#e59b2f")),
+        ("Harmless", harmless, colors.HexColor("#2e9c70")),
+        ("Undetected", undetected, colors.HexColor("#398bc4")),
+        ("Other / unavailable", other, colors.HexColor("#718397")),
+    ]
+    rows = [(label, count, color) for label, count, color in rows if count > 0]
+    if not total or not rows:
+        return None
+    width, height = 174 * mm, 52 * mm
+    drawing = Drawing(width, height)
+    pie = Pie()
+    pie.x, pie.y, pie.width, pie.height = 2 * mm, 2 * mm, 46 * mm, 46 * mm
+    pie.data = [count for _, count, _ in rows]
+    pie.labels = [""] * len(rows)
+    pie.sideLabels = False
+    pie.slices.strokeWidth = 0.5
+    pie.slices.strokeColor = colors.white
+    for index, (_, _, color) in enumerate(rows):
+        pie.slices[index].fillColor = color
+    drawing.add(pie)
+    drawing.add(String(57 * mm, 43 * mm, f"{total} vendor results", fontName="Helvetica-Bold", fontSize=9, fillColor=colors.HexColor("#263746")))
+    for index, (label, count, color) in enumerate(rows):
+        y = 33 * mm - index * 7 * mm
+        drawing.add(Rect(57 * mm, y, 3 * mm, 3 * mm, fillColor=color, strokeColor=None))
+        drawing.add(String(63 * mm, y, f"{_pdf_text(label)}: {count}", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#263746")))
+    return drawing
+
+
 def build_scan_pdf(scan, details, risk_label, formatted_time):
     from io import BytesIO
 
@@ -136,7 +175,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
         report_summary = (
             f"CyberShield's multi-engine results: {report_stats.get('malicious', 0)} malicious, "
             f"{report_stats.get('suspicious', 0)} suspicious, {report_stats.get('harmless', 0)} harmless, "
-            f"{report_undetected} undetected, and {report_other} other/unavailable across {report_total} vendor results. "
+            f"{report_undetected} undetected, and {report_other} other/unavailable out of {report_total} vendor results. "
             "These results do not guarantee safety."
         )
     summary_rows = [
@@ -167,11 +206,16 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             stats = vt_report.get("stats") or {}
             total = sum(value for value in stats.values() if isinstance(value, int))
             add_section("CyberShield multi-engine analysis", [
-                f"Returned results: {stats.get('malicious', 0)} malicious / {total} total; "
+                f"Vendor counts: {stats.get('malicious', 0)} malicious; "
                 f"{stats.get('suspicious', 0)} suspicious; {stats.get('harmless', 0)} harmless; "
-                f"{stats.get('undetected', 0)} undetected.",
+                f"{stats.get('undetected', 0)} undetected; "
+                f"{max(0, total - stats.get('malicious', 0) - stats.get('suspicious', 0) - stats.get('harmless', 0) - stats.get('undetected', 0))} other/unavailable.",
                 "External engine data; this is not a CVSS score, and no result can guarantee safety.",
             ])
+            vendor_chart = _vendor_verdict_chart(stats)
+            if vendor_chart:
+                story.append(Paragraph("Vendor verdict distribution", heading_style))
+                story.append(vendor_chart)
             if vt_report.get("engines"):
                 add_section("Vendor results", [
                     f"{item.get('name', 'Vendor')} — {item.get('category', 'unrated')}: {('No detection reported' if item.get('category') == 'undetected' and item.get('result') == 'No result' else item.get('result', 'No result'))}"
