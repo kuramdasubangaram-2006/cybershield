@@ -21,7 +21,10 @@
   <section class="content-panel {% if scan.module == 'File Analyzer' %}file-analysis-panel{% endif %}">
     <div class="panel-heading"><div><h3>What was reviewed</h3><p>{{ scan.created_at|ist_datetime }} IST</p></div></div>
     <p class="result-target">{{ scan.target }}</p>
-    <p class="result-summary">{{ scan.summary|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
+    {% if scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' %}
+      {% set summary_stats = details.virustotal.stats %}{% set summary_total = summary_stats.values()|sum %}{% set summary_undetected = summary_stats.get('undetected', 0) %}{% set summary_other = summary_total - summary_stats.get('malicious', 0) - summary_stats.get('suspicious', 0) - summary_stats.get('harmless', 0) - summary_undetected %}
+      <p class="result-summary">CyberShield's multi-engine results: {{ summary_stats.get('malicious', 0) }} malicious, {{ summary_stats.get('suspicious', 0) }} suspicious, {{ summary_stats.get('harmless', 0) }} harmless, {{ summary_undetected }} undetected, and {{ summary_other }} other/unavailable across {{ summary_total }} vendor results. These results do not guarantee safety.</p>
+    {% else %}<p class="result-summary">{{ scan.summary|replace('CyberShield multi-engine\'s', 'CyberShield\'s multi-engine')|replace('VirusTotal', 'CyberShield') }}</p>{% endif %}
     {% if details.virustotal %}
       <div class="indicator-block vt-report-panel"><h4>CyberShield multi-engine analysis</h4><p><strong>{{ details.virustotal.status }}</strong>{% if details.virustotal.http_status %} (HTTP {{ details.virustotal.http_status }}){% endif %}</p>
         {% if details.virustotal.status == 'Report found' %}
@@ -42,6 +45,8 @@
       {% if scan.module == 'IP Detection' %}Address format and network range were checked locally; the IP was not contacted and no reputation lookup was made.
       {% elif scan.module == 'URL Scanner' and details.site_explanation %}A limited read-only request gathered public page metadata; JavaScript was not run, forms were not submitted, and linked files were not fetched. {% if details.virustotal.status == 'Submitted' %}The URL was submitted through CyberShield's optional external scan.{% else %}CyberShield looked up an existing multi-engine report; the URL was not submitted.{% endif %}
       {% elif scan.module == 'URL Scanner' %}URL structure was checked locally; this older scan did not gather live website details.
+      {% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' %}Local metadata and structural checks were performed in memory. CyberShield's connected multi-engine results came from a hash lookup; the file bytes were not uploaded or executed for this lookup.
+      {% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' %}The local file review ran in memory, and the file was submitted to CyberShield's connected external scanning service after opt-in. That service may retain or share submitted files.
       {% elif scan.module == 'File Analyzer' %}{{ (details.analysis_scope or 'File metadata, signature, and printable strings were checked in memory; the file was not saved, executed, or antivirus-scanned.')|replace('VirusTotal', 'CyberShield multi-engine') }}
       {% elif scan.module == 'Nessus Report' %}Nessus v2 report imported. The source file was not saved; the listed scan findings have not been independently verified.
       {% elif scan.module == 'Log Analysis' %}Common event phrases and visible timestamps were summarized. The original pasted text was not saved; recognized event fields such as source/destination IPs, ports, protocol, and CVE/CVSS text were saved for this report.
@@ -49,7 +54,7 @@
     </p>
     <div class="scan-detail-facts">
       <div><span>Risk level</span><strong>{{ scan.risk|risk_level }}</strong></div>
-      {% if details.facts %}{% for label, value in details.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{% if scan.module == 'File Analyzer' and label == 'Antivirus / file reputation' and details.virustotal %}Local antivirus was not run; see CyberShield's multi-engine status above.{% else %}{{ value|replace('VirusTotal', 'CyberShield multi-engine') }}{% endif %}</strong></div>{% endfor %}{% endif %}
+      {% if details.facts %}{% for label, value in details.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{% if scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' and label in ('VirusTotal detections', 'CyberShield multi-engine results') %}{{ details.virustotal.stats.get('malicious', 0) }} malicious; {{ details.virustotal.stats.get('suspicious', 0) }} suspicious; {{ details.virustotal.stats.get('harmless', 0) }} harmless; {{ details.virustotal.stats.get('undetected', 0) }} undetected; {{ summary_other }} other/unavailable / {{ summary_total }} vendor results{% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' and label in ('VirusTotal verdict', 'CyberShield verdict') %}No malicious or suspicious verdicts; {{ details.virustotal.stats.get('undetected', 0) }} undetected, {{ summary_other }} other/unavailable. Not an absolute safety guarantee.{% elif scan.module == 'File Analyzer' and label == 'Antivirus / file reputation' and details.virustotal %}Local antivirus was not run; see CyberShield's multi-engine status above.{% else %}{{ value|replace('VirusTotal', 'CyberShield multi-engine')|replace('CyberShield multi-engine\'s', 'CyberShield\'s multi-engine') }}{% endif %}</strong></div>{% endfor %}{% endif %}
       {% if details.sha256 %}<div><span>SHA-256</span><strong>{{ details.sha256 }}</strong></div>{% endif %}
     </div>
   </section>

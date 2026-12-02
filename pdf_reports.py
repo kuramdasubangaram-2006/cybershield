@@ -126,12 +126,25 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
     if scan["module"] == "URL Scanner":
         parsed_target = urlsplit(target if "://" in target else f"https://{target}")
         target = urlunsplit((parsed_target.scheme, parsed_target.netloc, parsed_target.path, "", ""))
+    report_summary = scan["summary"]
+    file_engine_report = details.get("virustotal") if scan["module"] == "File Analyzer" else None
+    if isinstance(file_engine_report, dict) and file_engine_report.get("status") == "Report found":
+        report_stats = file_engine_report.get("stats") or {}
+        report_total = sum(value for value in report_stats.values() if isinstance(value, int))
+        report_undetected = report_stats.get("undetected", 0)
+        report_other = max(0, report_total - report_stats.get("malicious", 0) - report_stats.get("suspicious", 0) - report_stats.get("harmless", 0) - report_undetected)
+        report_summary = (
+            f"CyberShield's multi-engine results: {report_stats.get('malicious', 0)} malicious, "
+            f"{report_stats.get('suspicious', 0)} suspicious, {report_stats.get('harmless', 0)} harmless, "
+            f"{report_undetected} undetected, and {report_other} other/unavailable across {report_total} vendor results. "
+            "These results do not guarantee safety."
+        )
     summary_rows = [
         [paragraph("Module", small_style), paragraph(scan["module"], body_style)],
         [paragraph("Risk", small_style), paragraph(risk_label, body_style)],
         [paragraph("Scanned", small_style), paragraph(f"{formatted_time} IST", body_style)],
         [paragraph("Target", small_style), paragraph(target, body_style)],
-        [paragraph("Summary", small_style), paragraph(scan["summary"], body_style)],
+        [paragraph("Summary", small_style), paragraph(report_summary, body_style)],
     ]
     if "email" in scan.keys():
         summary_rows.insert(1, [paragraph("Account", small_style), paragraph(scan["email"], body_style)])
@@ -199,6 +212,8 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
     if details.get("analysis_scope"):
         if scan["module"] == "Log Analysis":
             add_section("Analysis scope", ["Local text-pattern review only. CVEs, affected products, and scanner findings were not independently verified; no live threat-intelligence lookup was performed."])
+        elif scan["module"] == "File Analyzer" and isinstance(file_engine_report, dict) and file_engine_report.get("status") == "Report found":
+            add_section("Analysis scope", ["Local metadata and structural checks were performed in memory. CyberShield's connected multi-engine results came from a hash lookup; the file bytes were not uploaded or executed for this lookup."])
         else:
             add_section("Analysis scope", [details["analysis_scope"]])
     if details.get("findings"):
@@ -399,6 +414,25 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
         ])
 
     facts = details.get("facts") or {}
+    if scan["module"] == "File Analyzer" and isinstance(file_engine_report, dict) and file_engine_report.get("status") == "Report found":
+        facts = dict(facts)
+        report_stats = file_engine_report.get("stats") or {}
+        report_total = sum(value for value in report_stats.values() if isinstance(value, int))
+        report_undetected = report_stats.get("undetected", 0)
+        report_other = max(0, report_total - report_stats.get("malicious", 0) - report_stats.get("suspicious", 0) - report_stats.get("harmless", 0) - report_undetected)
+        for fact_label in ("VirusTotal detections", "CyberShield multi-engine results"):
+            if fact_label in facts:
+                facts[fact_label] = (
+                    f"{report_stats.get('malicious', 0)} malicious; {report_stats.get('suspicious', 0)} suspicious; "
+                    f"{report_stats.get('harmless', 0)} harmless; {report_undetected} undetected; "
+                    f"{report_other} other/unavailable / {report_total} vendor results"
+                )
+        for fact_label in ("VirusTotal verdict", "CyberShield verdict"):
+            if fact_label in facts:
+                facts[fact_label] = (
+                    f"No malicious or suspicious verdicts; {report_undetected} undetected, "
+                    f"{report_other} other/unavailable. Not an absolute safety guarantee."
+                )
     if details.get("sha256"):
         facts = {**facts, "SHA-256": details["sha256"]}
     if facts:

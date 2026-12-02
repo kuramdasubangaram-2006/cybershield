@@ -457,9 +457,14 @@ def apply_file_virustotal_result(result, report):
     stats = report["stats"]
     malicious = stats.get("malicious", 0)
     suspicious = stats.get("suspicious", 0)
+    harmless = stats.get("harmless", 0)
     total = sum(stats.values())
     undetected = stats.get("undetected", 0)
-    result["facts"]["CyberShield multi-engine results"] = f"{malicious} malicious; {suspicious} suspicious; {undetected} undetected / {total} results"
+    other = max(0, total - malicious - suspicious - harmless - undetected)
+    result["facts"]["CyberShield multi-engine results"] = (
+        f"{malicious} malicious; {suspicious} suspicious; {harmless} harmless; "
+        f"{undetected} undetected; {other} other/unavailable / {total} vendor results"
+    )
     result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; see CyberShield's connected vendor results."
     result["analysis_scope"] = (
         "Static local inspection plus the latest connected multi-engine report looked up by SHA-256. "
@@ -477,8 +482,15 @@ def apply_file_virustotal_result(result, report):
         result["summary"] += f" CyberShield's connected multi-engine results show {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engine results."
     elif total > 0:
         result["label"] = "No malicious detections reported"
-        result["summary"] += f" CyberShield's connected multi-engine results report {undetected} undetected and {stats.get('harmless', 0)} harmless results, with no malicious or suspicious verdicts, among {total} engine results. This is a positive result, not an absolute safety guarantee."
-        result["facts"]["CyberShield verdict"] = f"No malicious or suspicious verdicts in the returned results; {undetected} engines reported undetected. Not an absolute safety guarantee."
+        result["summary"] += (
+            f" CyberShield's connected multi-engine analysis returned {undetected} undetected, "
+            f"{harmless} harmless, and {other} other/unavailable results out of {total} vendor results; "
+            "no malicious or suspicious verdicts were returned. This does not guarantee safety."
+        )
+        result["facts"]["CyberShield verdict"] = (
+            f"No malicious or suspicious verdicts; {undetected} undetected and {other} other/unavailable. "
+            "Not an absolute safety guarantee."
+        )
     else:
         result["facts"]["CyberShield verdict"] = "No engine results were returned; file reputation remains unknown."
     result["explanation"] += " Connected vendor data is shown separately from CyberShield's local static checks; neither result alone guarantees safety."
