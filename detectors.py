@@ -252,7 +252,6 @@ def analyze_url(value):
     strong_indicators = []
     caution_indicators = []
 
-    scheme_assumption = "The input omitted a URL scheme; HTTPS was assumed only to parse the address. This alone is not a risk indicator."
     if has_scheme and parsed.scheme.lower() != "https":
         caution_indicators.append("The URL does not use HTTPS.")
 
@@ -268,14 +267,6 @@ def analyze_url(value):
         host_is_ip = True
         strong_indicators.append("The hostname is an IP address instead of a domain name.")
 
-    hostname_labels = host.rstrip(".").lower().split(".")
-    if any(label.startswith("xn--") for label in hostname_labels):
-        strong_indicators.append("The hostname contains an internationalized (punycode) label.")
-    if len(hostname_labels) > 5:
-        caution_indicators.append("The hostname has many subdomain levels.")
-    if len(raw_url) > 180:
-        caution_indicators.append("The URL is unusually long.")
-
     indicators.extend(strong_indicators)
     indicators.extend(caution_indicators)
 
@@ -284,17 +275,13 @@ def analyze_url(value):
         risk = "Low"
         summary = "One or more URL format indicators need context. They do not establish that the website is fake or malicious."
         recommendations = ["Compare the exact hostname with the address you intended to visit. Treat these format indicators as review prompts, not a malicious-site verdict."]
-        explanation = "The URL contains format characteristics that can also appear on legitimate websites (for example, IP-based hosts, internationalized domains, long URLs, or HTTP). CyberShield did not verify threat reputation or prove malicious activity."
+        explanation = "The URL uses a direct IP address, embeds user information, or does not use HTTPS. These are review prompts, not proof of malicious activity."
     else:
         label = "No local warning found — reputation unknown"
         risk = "Normal"
         summary = "No obvious structural warning was found. This does not confirm that the URL is safe."
-        indicators.append("No live threat-intelligence lookup was performed.")
         recommendations = ["Confirm the website address independently before signing in or sharing sensitive information."]
         explanation = "The local structure check did not find its configured warning signs. CyberShield did not open the site, check its ownership, or compare it with live threat reports, so this is not a safety verdict."
-
-    if not has_scheme:
-        indicators.append(scheme_assumption)
 
     return {
         "label": label,
@@ -303,18 +290,7 @@ def analyze_url(value):
         "indicators": indicators,
         "explanation": explanation,
         "recommendations": recommendations,
-        "facts": {
-            "Hostname": host,
-            "Scheme": parsed.scheme.lower(),
-            "Scheme supplied": "Yes" if has_scheme else "No — HTTPS assumed only for parsing",
-            "HTTPS": "Yes" if parsed.scheme.lower() == "https" else "No",
-            "Host is an IP address": "Yes" if host_is_ip else "No",
-            "Subdomain levels": str(max(0, len(hostname_labels) - 2)),
-            "URL length": f"{len(raw_url)} characters",
-            "CVSS Base score": "Not assigned — this URL review did not identify a CVE-based software vulnerability.",
-            "Site / account ownership": "Not verified.",
-            "Other pages crawled": "No — only the submitted page is considered.",
-        },
+        "facts": {},
         "target": raw_url,
     }
 

@@ -234,25 +234,23 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
                 f"{vt_report.get('status', 'Unavailable')}. No completed vendor score is available; CyberShield did not infer a clean verdict."
             ])
 
-    if details.get("explanation"):
+    if details.get("explanation") and scan["module"] != "URL Scanner":
         add_section("Detailed explanation", [details["explanation"]])
-    if details.get("site_explanation"):
+    if details.get("site_explanation") and scan["module"] != "URL Scanner":
         add_section("Website response details", [details["site_explanation"]])
     if details.get("social_links") is not None and scan["module"] == "URL Scanner":
         social_links = details.get("social_links") or []
         if details.get("social_links_checked"):
-            add_section("Social platform links published on fetched page", [
+            social_text = [
                 f"{item.get('platform', 'Social site')}: {item.get('url', '')}" for item in social_links
-            ] or ["No recognized social links were found in the fetched page HTML."])
+            ] or ["No recognized social links were found on the checked page."]
         else:
-            add_section("Social platform links", ["Not checked because the website response was not HTML."])
-        add_section("Social link verification limit", [
-            "These links were present in the fetched page HTML. CyberShield did not verify account ownership or search other pages or social platforms."
-        ])
-        if details.get("social_links_truncated"):
-            add_section("Social link collection limit", ["More than 25 recognized links were found; this report lists the first 25."])
-        if details.get("social_links_incomplete"):
-            add_section("Social link response limit", ["The HTML response exceeded the review size cap; social-link results may be incomplete."])
+            social_text = ["Not checked because the website response was not HTML."]
+        if social_links:
+            social_text.append("Links are shown as published; account ownership was not verified.")
+        if details.get("social_links_truncated") or details.get("social_links_incomplete"):
+            social_text.append("The page review was limited; additional links may not be shown.")
+        add_section("Public social links", social_text)
     if details.get("analysis_scope"):
         if scan["module"] == "Log Analysis":
             add_section("Analysis scope", ["Local text-pattern review only. CVEs, affected products, and scanner findings were not independently verified; no live threat-intelligence lookup was performed."])
@@ -458,6 +456,11 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
         ])
 
     facts = details.get("facts") or {}
+    if scan["module"] == "URL Scanner" and isinstance(facts, dict):
+        url_fact_labels = {
+            "HTTP status", "Final URL", "Redirects followed", "Page title", "Meta description",
+        }
+        facts = {key: value for key, value in facts.items() if key in url_fact_labels}
     if scan["module"] == "File Analyzer" and isinstance(file_engine_report, dict) and file_engine_report.get("status") == "Report found":
         facts = dict(facts)
         report_stats = file_engine_report.get("stats") or {}

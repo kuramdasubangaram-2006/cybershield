@@ -261,7 +261,6 @@ def _fetch_one(value):
         })
         response = connection.getresponse()
         headers = {key.lower(): value.strip() for key, value in response.getheaders()}
-        certificate = connection.sock.getpeercert() if parsed.scheme.lower() == "https" and connection.sock else None
         content_type = headers.get("content-type", "").lower()
         body = response.read(MAX_HTML_BYTES + 1) if content_type.startswith(("text/html", "application/xhtml+xml")) else b""
         truncated = len(body) > MAX_HTML_BYTES
@@ -271,7 +270,6 @@ def _fetch_one(value):
             "headers": headers,
             "body": body[:MAX_HTML_BYTES],
             "truncated": truncated,
-            "certificate": certificate,
             "host": host,
         }
     finally:
@@ -303,31 +301,17 @@ def inspect_public_site(value):
 
     headers = page["headers"]
     content_type = headers.get("content-type", "unknown")[:160]
-    facts = {
-        "HTTP status": str(page["status"]),
-        "Final URL": _report_url(page["url"])[:2048],
-        "Redirects followed": str(len(chain)),
-        "Content type": content_type,
-        "Response size checked": f"At most {MAX_HTML_BYTES // 1024} KB" + (" (truncated)" if page["truncated"] else ""),
-        "HTTPS": "Yes" if page["url"].startswith("https://") else "No",
-        "Page scope": "One fetched page; linked pages were not crawled.",
-    }
-    tls = page["certificate"]
-    if tls:
-        issuer = dict(item[0] for item in tls.get("issuer", ()))
-        facts["TLS certificate issuer"] = str(issuer.get("organizationName") or issuer.get("commonName") or "Provided")[:160]
-        facts["TLS expires"] = str(tls.get("notAfter", "Unknown"))
-
-    security_headers = ("strict-transport-security", "content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy")
-    for header in security_headers:
-        facts[f"Header: {header}"] = "Present" if header in headers else "Not present"
-
-    indicators = [f"Website returned HTTP {page['status']}." ]
+    facts = {}
+    if page["status"] >= 400:
+        facts["HTTP status"] = str(page["status"])
+    if chain:
+        facts["Final URL"] = _report_url(page["url"])[:2048]
+        facts["Redirects followed"] = str(len(chain))
+    indicators = []
+    if page["status"] >= 400:
+        indicators.append(f"Website returned HTTP {page['status']}; the page could not be fully reviewed.")
     if chain:
         indicators.append(f"The website redirected {len(chain)} time(s); the final destination is shown above.")
-    missing = [header for header in security_headers if header not in headers]
-    if missing:
-        indicators.append("Some common browser security headers were not present. This alone does not mean the site is malicious.")
 
     if content_type.lower().startswith(("text/html", "application/xhtml+xml")):
         charset_match = re.search(r"charset=([A-Za-z0-9._-]+)", content_type, re.IGNORECASE)
@@ -337,38 +321,13 @@ def inspect_public_site(value):
             parser.feed(page["body"].decode(encoding, errors="replace"))
         except LookupError:
             parser.feed(page["body"].decode("utf-8", errors="replace"))
-        facts.update({
-            "Page title": parser.title or "Not provided",
-            "Meta description": parser.description or "Not provided",
-            "Open Graph title": parser.og_title or "Not provided",
-            "Open Graph description": parser.og_description or "Not provided",
-            "Forms found": str(parser.forms),
-            "Password fields found": str(parser.password_fields),
-            "Links found": str(parser.links),
-            "External links found": str(parser.external_links),
-            "Script tags found": str(parser.scripts),
-            "Iframes found": str(parser.iframes),
-            "Image tags found": str(parser.images),
-            "H1 headings found": str(parser.h1_count),
-            "Page language": parser.language or "Not declared",
-            "Canonical URL": parser.canonical_url or "Not provided",
-            "Robots meta directive": parser.robots_directive or "Not provided",
-            "Social platform links found": str(len(parser.social_links)),
-            "JSON-LD blocks found": str(parser.json_ld_scripts),
-            "Page-declared schema types": ", ".join(parser.structured_types) or "Not provided",
-            "Page-declared names": "; ".join(parser.structured_names) or "Not provided",
-            "Social links beyond display cap": "Yes" if parser.social_links_truncated else "No",
-        })
-        if parser.og_image:
-            image_host = urlsplit(urljoin(page["url"], parser.og_image)).hostname
-            facts["Advertised preview image host"] = image_host or "Not provided"
-        if parser.forms:
-            indicators.append(f"The page contains {parser.forms} form(s); their behavior was not submitted or tested.")
+        facts["Page title"] = parser.title or "Not provided"
+        if parser.description:
+            facts["Meta description"] = parser.description
         if parser.password_fields and not page["url"].startswith("https://"):
             indicators.append("The page has password fields but the final page is not using HTTPS.")
     else:
-        facts["Page title"] = "Not an HTML page; body was not analyzed"
-        indicators.append("The response was not HTML, so its body was not parsed.")
+        indicators.append("The page returned non-HTML content; page details and social links were not checked.")
 
     return {
         "facts": facts,

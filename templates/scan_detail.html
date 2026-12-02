@@ -6,12 +6,11 @@
   </section>
   <div class="detail-action-row"><a class="primary-link" href="{{ url_for('download_scan_pdf', scan_id=scan.id) }}">Download PDF report <span aria-hidden="true">↓</span></a></div>
 
-  {% if details.site_explanation %}
+  {% if details.site_explanation and scan.module != 'URL Scanner' or (scan.module == 'URL Scanner' and details.social_links is defined) %}
     <section class="content-panel">
       <div class="panel-heading"><div><h3>Website response details</h3><p>Public page metadata only; no scripts or linked files were run or fetched.</p></div></div>
-      <p class="result-summary">{{ details.site_explanation }}</p>
-      {% if details.facts.get('Advertised preview image host') %}<p class="scanner-privacy-note">The page advertises a preview image from {{ details.facts.get('Advertised preview image host') }}. The image itself was not loaded.</p>{% endif %}
-      {% if details.social_links is defined %}<div class="indicator-block"><h4>Social media links published on this page</h4>{% if not details.social_links_checked %}<p>Not checked because the website response was not HTML.</p>{% elif details.social_links %}<ul>{% for profile in details.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found in the fetched page HTML.</p>{% endif %}{% if details.social_links_truncated %}<p class="scanner-privacy-note">More than 25 recognized links were found; the list is capped at 25.</p>{% endif %}{% if details.social_links_incomplete %}<p class="scanner-privacy-note">The HTML response exceeded the review size cap; social-link results may be incomplete.</p>{% endif %}<p class="scanner-privacy-note">These are page links; CyberShield does not verify account ownership or search other pages.</p></div>{% endif %}
+      {% if scan.module != 'URL Scanner' and details.site_explanation %}<p class="result-summary">{{ details.site_explanation }}</p>{% endif %}
+      {% if details.social_links is defined %}<div class="indicator-block"><h4>Public social links</h4>{% if not details.social_links_checked %}<p>Not checked because the response was not HTML.</p>{% elif details.social_links %}<ul>{% for profile in details.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found in the fetched page.</p>{% endif %}<p class="scanner-privacy-note">Links are shown as published; account ownership is not verified.</p></div>{% endif %}
       {% if details.redirect_chain %}
         <div class="indicator-block"><h4>Redirect path</h4><ol class="detail-list">{% for hop in details.redirect_chain %}<li><code>{{ hop }}</code></li>{% endfor %}</ol></div>
       {% endif %}
@@ -35,17 +34,17 @@
           <div class="vt-score-grid"><div class="vt-score malicious"><span>Malicious</span><strong>{{ details.virustotal.stats.get('malicious', 0) }}</strong></div><div class="vt-score suspicious"><span>Suspicious</span><strong>{{ details.virustotal.stats.get('suspicious', 0) }}</strong></div><div class="vt-score harmless"><span>Harmless</span><strong>{{ details.virustotal.stats.get('harmless', 0) }}</strong></div><div class="vt-score undetected"><span>Undetected</span><strong>{{ vt_undetected }}</strong></div><div class="vt-score other"><span>Other / unavailable</span><strong>{{ vt_other }}</strong></div></div>
           <p class="scanner-privacy-note">{{ vt_mal }} malicious, {{ vt_susp }} suspicious, {{ vt_harmless }} harmless, {{ vt_undetected }} undetected, and {{ vt_other }} other/unavailable out of {{ vt_total }} vendor results. This is not a CVSS score and does not guarantee safety.</p>
           <details class="vt-vendor-list"><summary>View {{ details.virustotal.engines|length }} vendor results</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Security vendor</th><th>Result</th><th>Verdict</th></tr></thead><tbody>{% for engine in details.virustotal.engines %}<tr><td>{{ engine.name }}</td><td>{% if engine.category == 'undetected' and engine.result == 'No result' %}No detection reported{% else %}{{ engine.result }}{% endif %}</td><td><span class="vt-category vt-category-{{ engine.category }}">{% if engine.category == 'harmless' %}Harmless{% elif engine.category == 'undetected' %}Undetected{% elif engine.category in ('failure', 'timeout', 'confirmed-timeout', 'type-unsupported') %}Unavailable{% else %}{{ engine.category|title }}{% endif %}</span></td></tr>{% endfor %}</tbody></table></div></details>
-        {% elif details.virustotal.status == 'Submitted' %}<p><strong>Pending:</strong> CyberShield's connected multi-engine service is still analyzing this file. No clean or malicious verdict is available yet.</p>{% if details.virustotal.get('analysis_id') and details.get('sha256') %}<form method="post" action="{{ url_for('refresh_file_analysis', scan_id=scan.id) }}" class="inline-refresh-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="primary-link" type="submit">Check analysis status <span aria-hidden="true">↻</span></button></form>{% endif %}
-        {% elif details.virustotal.status == 'No prior report' %}<p>No existing CyberShield multi-engine report was found for this file hash. The file was not uploaded, so its reputation is unknown.</p>
-        {% elif details.virustotal.status == 'Not configured' %}<p>CyberShield's multi-engine lookup is not configured, so no vendor verdict is available. Local checks are not an antivirus scan.</p>
-        {% else %}<p>No completed vendor score is available. The file reputation is unknown; CyberShield does not infer a clean verdict.</p>{% endif %}
+        {% elif details.virustotal.status == 'Submitted' %}<p><strong>Pending:</strong> The multi-engine scan is still processing. No verdict is shown until results are ready.</p>{% if details.virustotal.get('analysis_id') and (scan.module == 'URL Scanner' or details.get('sha256')) %}<form method="post" action="{% if scan.module == 'URL Scanner' %}{{ url_for('refresh_url_analysis', scan_id=scan.id) }}{% else %}{{ url_for('refresh_file_analysis', scan_id=scan.id) }}{% endif %}" class="inline-refresh-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="primary-link" type="submit">Check results now <span aria-hidden="true">↻</span></button></form>{% endif %}
+        {% elif details.virustotal.status == 'No prior report' %}<p>{% if scan.module == 'URL Scanner' %}No existing URL report was found. No vendor verdict is available yet.{% else %}No existing file report was found. The file was not uploaded, so its reputation is unknown.{% endif %}</p>
+        {% elif details.virustotal.status == 'Not configured' %}<p>Multi-engine results are unavailable because the lookup service is not configured.</p>
+        {% else %}<p>No completed vendor results are available. Reputation is unknown; no clean verdict is inferred.</p>{% endif %}
       </div>
     {% endif %}
     {% if details.analysis_scope and scan.module == 'Log Analysis' %}<details class="report-more"><summary>Analysis limits</summary><p class="role-note left-note">Local text-pattern review only. CVE, product, and scanner findings are not independently verified; no external reputation lookup was performed.</p></details>{% endif %}
-    <div class="indicator-block detail-explanation"><h4>Detailed explanation</h4><p>{% if scan.module == 'File Analyzer' and details.get('virustotal') %}CyberShield's local review checks file metadata and supported structural indicators; it is not a local antivirus scan. Multi-engine status and returned vendor verdicts are shown separately below.{% else %}{{ details.explanation or "Detailed findings are not available for this older scan. New scans include the checks and recommendations." }}{% endif %}</p></div>
-    <p class="role-note left-note">
+    {% if scan.module != 'URL Scanner' %}<div class="indicator-block detail-explanation"><h4>Detailed explanation</h4><p>{% if scan.module == 'File Analyzer' and details.get('virustotal') %}CyberShield's local review checks file metadata and supported structural indicators; it is not a local antivirus scan. Multi-engine status and returned vendor verdicts are shown separately below.{% else %}{{ details.explanation or "Detailed findings are not available for this older scan. New scans include the checks and recommendations." }}{% endif %}</p></div>{% endif %}
+    {% if scan.module != 'URL Scanner' %}<p class="role-note left-note">
       {% if scan.module == 'IP Detection' %}Address format and network range were checked locally; the IP was not contacted and no reputation lookup was made.
-      {% elif scan.module == 'URL Scanner' and details.site_explanation %}A limited read-only request gathered public page metadata; JavaScript was not run, forms were not submitted, and linked files were not fetched. {% if details.virustotal.status == 'Submitted' %}The URL was submitted through CyberShield's optional external scan.{% else %}CyberShield looked up an existing multi-engine report; the URL was not submitted.{% endif %}
+      {% elif scan.module == 'URL Scanner' and details.site_explanation %}CyberShield checked the submitted URL and one public page. Social links below were found in that page's HTML; account ownership is not verified.
       {% elif scan.module == 'URL Scanner' %}URL structure was checked locally; this older scan did not gather live website details.
       {% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' %}Local metadata and structural checks were performed in memory. CyberShield's connected multi-engine results came from a hash lookup; the file bytes were not uploaded or executed for this lookup.
       {% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' %}The local file review ran in memory, and the file was submitted to CyberShield's connected external scanning service after opt-in. That service may retain or share submitted files.
@@ -53,7 +52,7 @@
       {% elif scan.module == 'Nessus Report' %}Nessus v2 report imported. The source file was not saved; the listed scan findings have not been independently verified.
       {% elif scan.module == 'Log Analysis' %}Common event phrases and visible timestamps were summarized. The original pasted text was not saved; recognized event fields such as source/destination IPs, ports, protocol, and CVE/CVSS text were saved for this report.
       {% endif %}
-    </p>
+    </p>{% endif %}
     <div class="scan-detail-facts">
       <div><span>Risk level</span><strong>{{ scan.risk|risk_level }}</strong></div>
       {% if details.facts %}{% for label, value in details.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{% if scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' and label in ('VirusTotal detections', 'CyberShield multi-engine results') %}{{ details.virustotal.stats.get('malicious', 0) }} malicious; {{ details.virustotal.stats.get('suspicious', 0) }} suspicious; {{ details.virustotal.stats.get('harmless', 0) }} harmless; {{ details.virustotal.stats.get('undetected', 0) }} undetected; {{ summary_other }} other/unavailable / {{ summary_total }} vendor results{% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' and label in ('VirusTotal verdict', 'CyberShield verdict') %}No malicious or suspicious verdicts; {{ details.virustotal.stats.get('undetected', 0) }} undetected, {{ summary_other }} other/unavailable. Not an absolute safety guarantee.{% elif scan.module == 'File Analyzer' and label == 'Antivirus / file reputation' and details.virustotal %}Local antivirus was not run; see CyberShield's multi-engine status above.{% else %}{{ value|replace('VirusTotal', 'CyberShield multi-engine')|replace('CyberShield multi-engine\'s', 'CyberShield\'s multi-engine') }}{% endif %}</strong></div>{% endfor %}{% endif %}
@@ -172,7 +171,7 @@
 
   <div><a class="primary-link" href="{{ url_for('alerts_history') }}">← Back to Alerts &amp; History</a></div>
 
-  {% if scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' and details.virustotal.get('analysis_id') and details.get('sha256') %}
+  {% if details.get('virustotal', {}).get('status') == 'Submitted' and details.virustotal.get('analysis_id') and ((scan.module == 'File Analyzer' and details.get('sha256')) or scan.module == 'URL Scanner') %}
     <script>
       document.addEventListener('DOMContentLoaded', function () {
         const form = document.querySelector('.inline-refresh-form');
@@ -191,7 +190,7 @@
           return;
         }
         sessionStorage.setItem(key, String(attempts + 1));
-        status.textContent = 'Checking for the vendor pie chart and results automatically…';
+        status.textContent = 'Checking for vendor results automatically…';
         const action = new URL(form.action, window.location.href);
         action.searchParams.set('auto', '1');
         form.action = action.toString();

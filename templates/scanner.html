@@ -19,10 +19,10 @@
         <input class="form-control" id="target" name="target" type="text" value="{{ submitted_value }}" placeholder="Example: https://example.com" required maxlength="2048" autocomplete="off" spellcheck="false">
         <button class="btn sign-in-button scanner-button" type="submit">Analyze <span aria-hidden="true">→</span></button>
       </div>
-      <label class="vt-consent"><input type="checkbox" name="vt_submit_url" value="yes"><span><strong>Optional CyberShield multi-engine scan:</strong> submit this full URL, including its query string, to CyberShield's connected external scanning service. Submitted URLs may be retained or shared by that service. Do not submit private links or URLs containing access tokens.</span></label>
+      <label class="vt-consent"><input type="checkbox" name="vt_submit_url" value="yes"><span><strong>Run a new multi-engine scan (optional).</strong> The full URL may be shared with the scanning provider. Leave unchecked to check an existing report and review the public page.</span></label>
     </form>{% endif %}
     {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
-    <p class="scanner-privacy-note"><span class="secure-dot"></span>A limited read-only request contacts the public website. CyberShield can check for an existing multi-engine report; selecting the optional checkbox submits the URL for a new scan and may add it to the external service's shared dataset. Avoid URLs with private tokens. Page scripts and linked files are not fetched.</p>
+    <p class="scanner-privacy-note"><span class="secure-dot"></span>CyberShield checks one public page without running scripts or submitting forms. Do not scan private URLs or links containing access tokens.</p>
   </section>
 
   {% if result %}
@@ -33,22 +33,23 @@
       </div>
       <p class="result-target">{{ result.target }}</p>
       <p class="result-summary">{{ result.summary|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
-      <p class="result-summary">{{ result.explanation|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
-      {% if result.site_explanation %}<div class="indicator-block"><h4>Public website details</h4><p>{{ result.site_explanation }}</p></div>{% endif %}
       {% if result.virustotal %}
         <div class="indicator-block vt-report-panel">
           <h4>CyberShield multi-engine analysis</h4>
           <p><strong>{{ result.virustotal.status }}</strong>{% if result.virustotal.http_status %} (HTTP {{ result.virustotal.http_status }}){% endif %}</p>
           {% if result.virustotal.status == 'Report found' %}
             {% set vt_total = result.virustotal.stats.values()|sum %}
-            <div class="vt-score-grid">
+            {% set vt_mal = result.virustotal.stats.get('malicious', 0) %}{% set vt_susp = result.virustotal.stats.get('suspicious', 0) %}{% set vt_harmless = result.virustotal.stats.get('harmless', 0) %}{% set vt_undetected = result.virustotal.stats.get('undetected', 0) %}{% set vt_other = vt_total - vt_mal - vt_susp - vt_harmless - vt_undetected %}
+            {% set vt_mal_pct = (vt_mal * 100 / vt_total)|round(2) if vt_total else 0 %}{% set vt_susp_pct = ((vt_mal + vt_susp) * 100 / vt_total)|round(2) if vt_total else 0 %}{% set vt_clean_pct = ((vt_mal + vt_susp + vt_harmless) * 100 / vt_total)|round(2) if vt_total else 0 %}{% set vt_undetected_pct = ((vt_mal + vt_susp + vt_harmless + vt_undetected) * 100 / vt_total)|round(2) if vt_total else 0 %}
+            {% if module == 'URL Scanner' and vt_total %}<div class="vt-chart-row"><div class="vt-donut" role="img" aria-label="{{ vt_mal }} malicious, {{ vt_susp }} suspicious, {{ vt_harmless }} harmless, {{ vt_undetected }} undetected, {{ vt_other }} other out of {{ vt_total }} vendors" style="--vt-mal:{{ vt_mal_pct }}%;--vt-susp:{{ vt_susp_pct }}%;--vt-clean:{{ vt_clean_pct }}%;--vt-undetected:{{ vt_undetected_pct }}%"><span>{{ vt_total }}<small>vendors</small></span></div><p><strong>{{ vt_mal }} malicious</strong> · {{ vt_susp }} suspicious · {{ vt_harmless }} harmless · {{ vt_undetected }} undetected · {{ vt_other }} other/unavailable.<br>Vendor results do not guarantee safety.</p></div>{% endif %}
+            {% if module != 'URL Scanner' %}<div class="vt-score-grid">
               <div class="vt-score malicious"><span>Malicious</span><strong>{{ result.virustotal.stats.get('malicious', 0) }}</strong></div>
               <div class="vt-score suspicious"><span>Suspicious</span><strong>{{ result.virustotal.stats.get('suspicious', 0) }}</strong></div>
               <div class="vt-score harmless"><span>Clean / harmless</span><strong>{{ result.virustotal.stats.get('harmless', 0) }}</strong></div>
               <div class="vt-score undetected"><span>Undetected</span><strong>{{ result.virustotal.stats.get('undetected', 0) }}</strong></div>
               <div class="vt-score other"><span>Other / unavailable</span><strong>{{ vt_total - result.virustotal.stats.get('malicious', 0) - result.virustotal.stats.get('suspicious', 0) - result.virustotal.stats.get('harmless', 0) - result.virustotal.stats.get('undetected', 0) }}</strong></div>
-            </div>
-            <p class="scanner-privacy-note">Engine score: {{ result.virustotal.stats.get('malicious', 0) }} malicious / {{ vt_total }} total engine results. This is a vendor count, not CVSS, and a zero count does not prove safety.</p>
+            </div>{% endif %}
+            {% if module != 'URL Scanner' %}<p class="scanner-privacy-note">A zero detection count does not prove safety.</p>{% endif %}
             <details class="vt-vendor-list"><summary>View {{ result.virustotal.engines|length }} vendor results</summary>
               <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Security vendor</th><th>Result</th><th>Verdict</th></tr></thead><tbody>
                 {% for engine in result.virustotal.engines %}<tr><td>{{ engine.name }}</td><td>{% if engine.category == 'undetected' and engine.result == 'No result' %}No detection reported{% else %}{{ engine.result }}{% endif %}</td><td><span class="vt-category vt-category-{{ engine.category }}">{% if engine.category == 'harmless' %}Harmless{% elif engine.category == 'undetected' %}Undetected{% elif engine.category in ('failure', 'timeout', 'confirmed-timeout', 'type-unsupported') %}Unavailable{% else %}{{ engine.category|title }}{% endif %}</span></td></tr>{% endfor %}
@@ -57,15 +58,15 @@
           {% elif result.virustotal.status == 'No prior report' %}
             <p>No existing CyberShield multi-engine report was returned. This request did not submit the URL, so no vendor score is available.</p>
           {% elif result.virustotal.status == 'Submitted' %}
-            <p>Submitted for analysis. Vendor counts are not ready yet. Wait briefly, then run Analyze again without selecting the submit option to look up the report.</p>
+            {% if result.scan_id %}<p>Scan submitted. This saved report will check for results automatically. No verdict is shown until processing finishes.</p>{% else %}<p>Scan submitted. Results are still processing. Sign in to save reports and automatically refresh future vendor scans.</p>{% endif %}
           {% elif result.virustotal.status == 'Not configured' %}
             <p>Add the private multi-engine scanning API key in Render to enable existing-report lookups. The API key is never shown in the browser.</p>
           {% else %}<p>Vendor reputation is unknown because the lookup did not complete. No clean verdict is inferred.</p>{% endif %}
         </div>
       {% endif %}
       {% if result.facts %}<div class="scan-detail-facts">{% for label, value in result.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{{ value|replace('VirusTotal', 'CyberShield multi-engine') }}</strong></div>{% endfor %}</div>{% endif %}
-      {% if result.social_links is defined %}<div class="indicator-block"><h4>Social media links published on this page</h4>{% if not result.social_links_checked %}<p>Not checked because the website response was not HTML.</p>{% elif result.social_links %}<ul>{% for profile in result.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found in this page's HTML. Other pages and script-loaded links were not checked.</p>{% endif %}{% if result.social_links_truncated %}<p class="scanner-privacy-note">More than 25 recognized links were found; the list is capped at 25.</p>{% endif %}{% if result.social_links_incomplete %}<p class="scanner-privacy-note">The HTML response exceeded the review size cap; social-link results may be incomplete.</p>{% endif %}<p class="scanner-privacy-note">These are page links; CyberShield does not verify account ownership.</p></div>{% endif %}
-      <div class="indicator-block"><h4>Observed indicators</h4><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></div>
+      {% if result.social_links is defined %}<div class="indicator-block"><h4>Public social links</h4>{% if not result.social_links_checked %}<p>Not checked because the page was not HTML.</p>{% elif result.social_links %}<ul>{% for profile in result.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found on this page.</p>{% endif %}<p class="scanner-privacy-note">Links are shown as published; account ownership is not verified.</p></div>{% endif %}
+      {% if result.indicators %}<div class="indicator-block"><h4>Findings</h4><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></div>{% endif %}
       {% if result.recommendations %}<div class="indicator-block"><h4>Suggested next steps</h4><ul>{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
       {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary. Create an account to save future reports.</p>{% endif %}
     </section>

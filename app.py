@@ -224,13 +224,25 @@ def dashboard_analytics(db, user_id=None):
 def persisted_analysis_details(result):
     """Keep derived findings only; never persist uploaded bytes or pasted log text."""
     allowed = {
-        "label", "explanation", "site_explanation", "redirect_chain", "social_links", "social_links_truncated", "social_links_checked", "social_links_incomplete", "threat_intel", "virustotal", "indicators", "recommendations",
+        "label", "explanation", "site_explanation", "redirect_chain", "social_links", "social_links_truncated", "social_links_checked", "social_links_incomplete", "threat_intel", "virustotal", "indicators", "recommendations", "url_local_summary",
         "facts", "line_count", "counts", "event_categories", "log_events",
         "log_severity_counts", "cvss_severity_counts", "cvss_unscored_count",
         "nessus_report_name", "nessus_findings", "nessus_counts", "nessus_total_items",
         "file_type", "size", "sha256", "findings", "analysis_scope",
     }
     return {key: value for key, value in result.items() if key in allowed}
+
+
+URL_REPORT_FACTS = {
+    "HTTP status", "Final URL", "Redirects followed", "Page title", "Meta description",
+}
+
+
+def concise_url_facts(facts):
+    """Keep URL reports focused on the address and useful page identity details."""
+    if not isinstance(facts, dict):
+        return {}
+    return {key: value for key, value in facts.items() if key in URL_REPORT_FACTS}
 
 
 def virustotal_lookup(kind, value, api_key):
@@ -329,6 +341,8 @@ def virustotal_submit_url(value, api_key):
         analysis_id = response.json().get("data", {}).get("id")
     except (ValueError, AttributeError):
         analysis_id = None
+    if not isinstance(analysis_id, str) or not analysis_id:
+        return {"source": "VirusTotal", "status": "Unavailable", "stats": {}, "engines": []}
     return {"source": "VirusTotal", "status": "Submitted", "analysis_id": str(analysis_id or "")[:200], "stats": {}, "engines": []}
 
 
@@ -377,6 +391,46 @@ def virustotal_file_analysis_status(analysis_id, api_key):
     return "Completed" if status == "completed" else "Submitted"
 
 
+def virustotal_analysis_lookup(analysis_id, api_key):
+    """Read verdict counts from the analysis explicitly submitted by the user."""
+    unavailable = {"source": "CyberShield multi-engine", "status": "Unavailable", "stats": {}, "engines": []}
+    if not api_key or not isinstance(analysis_id, str) or not analysis_id or len(analysis_id) > 200:
+        return {**unavailable, "status": "Not configured" if not api_key else "Unavailable"}
+    try:
+        response = requests.get(
+            f"https://www.virustotal.com/api/v3/analyses/{analysis_id}",
+            headers={"x-apikey": api_key}, timeout=(3, 8), allow_redirects=False,
+        )
+    except requests.RequestException:
+        return unavailable
+    if response.status_code != 200:
+        return {**unavailable, "http_status": response.status_code}
+    try:
+        attributes = response.json().get("data", {}).get("attributes", {})
+        if attributes.get("status") != "completed":
+            return {**unavailable, "status": "Submitted"}
+        stats = attributes.get("stats", {})
+        raw_results = attributes.get("results", {})
+    except (ValueError, AttributeError):
+        return unavailable
+    if not isinstance(stats, dict) or not isinstance(raw_results, dict):
+        return unavailable
+    engines = []
+    for key, item in raw_results.items():
+        if not isinstance(item, dict):
+            continue
+        category = str(item.get("category") or "unrated").lower()
+        engines.append({
+            "name": str(item.get("engine_name") or key)[:100],
+            "category": category,
+            "result": str(item.get("result") or "No verdict returned")[:240],
+        })
+    order = {"malicious": 0, "suspicious": 1, "harmless": 2, "undetected": 3}
+    engines.sort(key=lambda item: (order.get(item["category"], 4), item["name"].casefold()))
+    clean_stats = {str(key): max(0, int(count)) for key, count in stats.items() if isinstance(count, int) and not isinstance(count, bool)}
+    return {"source": "CyberShield multi-engine", "status": "Report found", "stats": clean_stats, "engines": engines[:120]}
+
+
 def apply_url_threat_intel(result, threat_intel):
     result["virustotal"] = threat_intel
     if threat_intel["status"] == "Report found":
@@ -387,29 +441,34 @@ def apply_url_threat_intel(result, threat_intel):
         result["facts"]["VirusTotal detections"] = f"{malicious} malicious / {total} engines; {suspicious} suspicious"
         if malicious:
             result["risk"] = "Critical" if malicious >= 10 else "High"
-            result["label"] = "VirusTotal reports malicious detections"
-            result["summary"] = f"VirusTotal reported {malicious} malicious and {suspicious} suspicious verdict(s) from {total} engines at its last analysis. This is provider data and may change; review the engine results below."
+            result["label"] = "CyberShield multi-engine scan found malicious results"
+            result["summary"] = f"CyberShield's multi-engine scan returned {malicious} malicious and {suspicious} suspicious verdict(s) from {total} engines. Review the vendor results below; reports can change over time."
             result["recommendations"].insert(0, "Do not open or share this URL. Block it where appropriate and verify the alert through your security process.")
         elif suspicious:
             result["risk"] = "Medium" if result["risk"] not in {"High", "Critical"} else result["risk"]
-            result["label"] = "VirusTotal reports suspicious detections"
-            result["summary"] = f"VirusTotal reported {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engines at its last analysis. This is not a definitive verdict."
+            result["label"] = "CyberShield multi-engine scan found suspicious results"
+            result["summary"] = f"CyberShield's multi-engine scan returned {suspicious} suspicious verdict(s) and no malicious verdict from {total} engines. This is not a definitive verdict."
+        else:
+            if result.get("risk") in {"Normal", "Info"}:
+                result["summary"] = f"No malicious or suspicious verdicts were returned in this multi-engine report ({total} results). This does not guarantee that the URL is safe."
+                result["label"] = "No malicious or suspicious vendor verdicts"
     elif threat_intel["status"] == "Submitted":
+        result["url_local_summary"] = result.get("summary", "")
         result["facts"]["VirusTotal reputation"] = "Submitted for provider analysis; detections are not ready yet."
-        result["indicators"].insert(0, "The URL was submitted to VirusTotal after the user selected the explicit opt-in. The vendor report may take time to complete.")
-        result["summary"] = "The URL was submitted to VirusTotal for analysis. Vendor counts are not available yet; run an existing-report lookup again after processing completes."
+        result["indicators"].insert(0, "The URL was submitted after you selected the multi-engine scan. Results are still processing.")
+        result["summary"] = "The URL was submitted for a multi-engine scan. Vendor results will appear here when processing finishes."
     elif threat_intel["status"] == "No prior report":
         result["facts"]["VirusTotal reputation"] = "No existing URL report returned for this lookup; this request did not submit it."
     elif threat_intel["status"] == "Not configured":
         result["facts"]["VirusTotal reputation"] = "Not checked — optional API key is not configured."
     else:
         result["facts"]["VirusTotal reputation"] = f"Lookup {threat_intel['status'].lower()}; external reputation is unknown."
-    result["facts"]["Threat-intelligence source"] = threat_intel["source"]
+    result["facts"].pop("CVSS Base score", None)
+    result["facts"].pop("Threat-intelligence source", None)
 
 
 def analyze_url_live(value):
     result = analyze_url(value)
-    result["facts"]["CVSS Base score"] = "Not applicable — this check does not identify a CVE-based software vulnerability."
     api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
     if request.form.get("vt_submit_url") == "yes" and api_key:
         threat_intel = virustotal_submit_url(value, api_key)
@@ -420,31 +479,37 @@ def analyze_url_live(value):
         site = inspect_public_site(value)
     except Exception:
         current_app.logger.exception("Public page inspection failed for URL scan")
-        result["facts"]["Live website review"] = "Not completed"
-        result["indicators"].append("Public page details could not be gathered. The separate threat-list lookup status is shown below.")
+        result["facts"] = concise_url_facts(result["facts"])
+        result["indicators"].append("The public page review could not be completed.")
         result["site_explanation"] = "The limited read-only page request did not complete."
         result["explanation"] = (
-            "CyberShield submitted this URL to VirusTotal after explicit opt-in, but could not finish the separate page review."
+            "CyberShield submitted this URL for a multi-engine scan after you selected the option, but could not finish the page review."
             if threat_intel["status"] == "Submitted" else
-            "CyberShield checked URL structure and looked up an existing VirusTotal URL report when configured. It did not submit the URL. A missing report does not mean the URL is safe."
+            "CyberShield checked the URL structure and looked up an existing multi-engine report when configured. A missing report does not mean the URL is safe."
         )
-        result["recommendations"].append("Verify the website address independently before entering sensitive information.")
+        result["recommendations"] = list(dict.fromkeys(result["recommendations"]))[:3]
         return result
 
     result["facts"].update(site["facts"])
+    result["facts"] = concise_url_facts(result["facts"])
+    result["indicators"] = [
+        item for item in result["indicators"]
+        if "scheme" not in item.lower() and "live threat-intelligence lookup was performed" not in item.lower()
+    ]
     result["indicators"].extend(site["indicators"])
     result["recommendations"].extend(site["recommendations"])
     result["site_explanation"] = site["explanation"]
     result["explanation"] = (
-        "CyberShield checked URL structure and public page details, and submitted the URL to VirusTotal after explicit opt-in. Vendor analysis may still be processing; social-account ownership is not verified."
+        "CyberShield checked URL structure and limited public page details, and submitted the URL for a multi-engine scan after you selected the option. Results may still be processing."
         if threat_intel["status"] == "Submitted" else
-        "CyberShield checked URL structure and a limited set of public page details, and looked up an existing VirusTotal report when configured. It did not submit the URL; a missing report is not a safety verdict, and social-account ownership is not verified."
+        "CyberShield checked URL structure and limited public page details, and looked up an existing multi-engine report when configured. A missing report is not a safety verdict."
     )
     result["redirect_chain"] = site["redirect_chain"]
     result["social_links"] = site["social_links"]
     result["social_links_truncated"] = site["social_links_truncated"]
     result["social_links_checked"] = site["social_links_checked"]
     result["social_links_incomplete"] = site["social_links_incomplete"]
+    result["recommendations"] = list(dict.fromkeys(result["recommendations"]))[:3]
     if site.get("password_form_over_http") and threat_intel["status"] != "Submitted" and threat_intel.get("stats", {}).get("malicious", 0) == 0:
         result["risk"] = "High"
         result["label"] = "Password form served without HTTPS"
@@ -1945,6 +2010,8 @@ def create_app():
         except (TypeError, json.JSONDecodeError):
             details = {}
         if isinstance(details, dict):
+            if scan["module"] == "URL Scanner" and isinstance(details.get("facts"), dict):
+                details["facts"] = concise_url_facts(details["facts"])
             if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
                 details["facts"] = {
                     key: value for key, value in details["facts"].items()
@@ -2031,6 +2098,67 @@ def create_app():
             flash("Vendor results are ready. The report and verdict chart have been updated.", "success")
         return redirect(url_for("scan_detail", scan_id=scan_id))
 
+    @app.post("/scans/<int:scan_id>/refresh-url-analysis")
+    @login_required
+    def refresh_url_analysis(scan_id):
+        if not validate_csrf():
+            abort(400)
+        automatic_check = request.args.get("auto") == "1"
+        viewer = get_current_user()
+        db = get_db()
+        scan = db.execute(
+            "SELECT id, user_id, module, target, risk, summary, user_hidden_at, analysis_details FROM scans WHERE id = ?",
+            (scan_id,),
+        ).fetchone()
+        if scan is None or (viewer["role"] != "admin" and (
+            scan["user_id"] != viewer["id"] or scan["user_hidden_at"] is not None
+        )):
+            abort(404)
+        try:
+            details = json.loads(scan["analysis_details"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            details = {}
+        report = details.get("virustotal") if isinstance(details, dict) else None
+        if scan["module"] != "URL Scanner" or not isinstance(report, dict) or report.get("status") != "Submitted":
+            if not automatic_check:
+                flash("This URL scan has no pending vendor analysis to check.", "error")
+            return redirect(url_for("scan_detail", scan_id=scan_id))
+
+        completed_report = virustotal_analysis_lookup(
+            report.get("analysis_id"), current_app.config.get("VIRUSTOTAL_API_KEY", "")
+        )
+        if completed_report.get("status") != "Report found":
+            if not automatic_check:
+                flash(
+                    "Vendor analysis is still processing. This page will keep checking automatically."
+                    if completed_report.get("status") == "Submitted" else
+                    "Could not retrieve the vendor results yet. Your saved URL report is unchanged; try again shortly.",
+                    "info" if completed_report.get("status") == "Submitted" else "error",
+                )
+            return redirect(url_for("scan_detail", scan_id=scan_id))
+
+        result = {
+            "risk": scan["risk"],
+            "label": details.get("label", "URL review complete"),
+            "summary": details.get("url_local_summary") or str(scan["summary"] or ""),
+            "facts": concise_url_facts(details.get("facts", {})),
+            "indicators": [
+                item for item in details.get("indicators", [])
+                if "submitted after you selected" not in str(item).lower()
+            ],
+            "recommendations": details.get("recommendations", []),
+        }
+        apply_url_threat_intel(result, completed_report)
+        details.update(persisted_analysis_details({**details, **result, "virustotal": completed_report}))
+        db.execute(
+            "UPDATE scans SET risk = ?, summary = ?, analysis_details = ? WHERE id = ?",
+            (result["risk"], result["summary"], json.dumps(details, ensure_ascii=False), scan_id),
+        )
+        db.commit()
+        if not automatic_check:
+            flash("Vendor results are ready. The chart and vendor list have been updated.", "success")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
+
     @app.get("/scans/<int:scan_id>/report.pdf")
     @login_required
     def download_scan_pdf(scan_id):
@@ -2053,6 +2181,8 @@ def create_app():
         if not isinstance(details, dict):
             details = {}
         details = ensure_saved_log_summaries(details)
+        if scan["module"] == "URL Scanner" and isinstance(details.get("facts"), dict):
+            details["facts"] = concise_url_facts(details["facts"])
         if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
             details["facts"] = {
                 key: value for key, value in details["facts"].items()
@@ -2535,6 +2665,9 @@ def run_scan_page(module, page_title, description, analyzer):
                         current_app.logger.exception("Could not save scan result for module %s", module)
                         result = None
                         flash("Analysis finished, but the report could not be saved. Please try again later.", "error")
+                    else:
+                        if module == "URL Scanner" and result.get("virustotal", {}).get("status") == "Submitted":
+                            return redirect(url_for("scan_detail", scan_id=result["scan_id"]))
 
     return render_template(
         "scanner.html",
