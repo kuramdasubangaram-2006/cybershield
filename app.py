@@ -1753,12 +1753,20 @@ def create_app():
 
                     try:
                         result = analyze_file(secure_filename(uploaded.filename), content)
+                        external_scan = request.form.get("external_vendor_scan") == "yes"
+                        result["external_scan"] = external_scan
                         api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
-                        if request.form.get("scan_mode") == "external" and api_key:
-                            vt_report = virustotal_submit_file(secure_filename(uploaded.filename), content, api_key)
-                        else:
+                        if external_scan and api_key:
+                            vt_report = virustotal_submit_file(
+                                secure_filename(uploaded.filename), content, api_key
+                            )
+                            apply_file_virustotal_result(result, vt_report)
+                        elif external_scan:
                             vt_report = virustotal_lookup("files", result["sha256"], api_key)
-                        apply_file_virustotal_result(result, vt_report)
+                            apply_file_virustotal_result(result, vt_report)
+                        else:
+                            # Local mode does not send the file or its hash to the external service.
+                            result["virustotal"] = None
                     except ValueError as error:
                         flash(str(error), "error")
                     else:

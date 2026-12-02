@@ -14,12 +14,15 @@
       <label class="form-label" for="file">File</label>
       <div class="file-input-row">
         <input class="form-control" id="file" name="file" type="file" required>
-        <button class="btn sign-in-button scanner-button" type="submit" name="scan_mode" value="local">Analyze locally <span aria-hidden="true">→</span></button>
       </div>
-      <div class="scanner-external-action"><button class="btn scanner-external-button" type="submit" name="scan_mode" value="external">Scan with external vendors <span aria-hidden="true">↗</span></button><p>Uploads the full file to an external scanning service for vendor results. It may be retained or shared. Do not upload private or confidential files.</p></div>
+      <label class="scanner-vendor-option" for="external-vendor-scan">
+        <input id="external-vendor-scan" name="external_vendor_scan" type="checkbox" value="yes">
+        <span><strong>Scan with external vendors</strong><small>Send the full file to the connected scanning service for vendor results. It may be retained or shared. Do not select this for private or confidential files.</small></span>
+      </label>
+      <button class="btn sign-in-button scanner-button" type="submit">Analyze file <span aria-hidden="true">→</span></button>
     </form>{% endif %}
     {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
-    <p class="scanner-privacy-note"><span class="secure-dot"></span> Local analysis checks the file in memory and does not save its bytes. Only the external-vendor button uploads the file. {% if current_user %}The file name, hash, type, and findings are added to your account history.{% else %}Guest findings are temporary and are not saved.{% endif %}</p>
+    <p class="scanner-privacy-note"><span class="secure-dot"></span> With the box unchecked, the file is checked in memory and is not sent to the external scanning service. Checking the box uploads the full file for vendor scanning. {% if current_user %}The file name, hash, type, and findings are added to your account history.{% else %}Guest findings are temporary and are not saved.{% endif %}</p>
   </section>
 
   {% if result %}
@@ -31,7 +34,7 @@
       <p class="result-target">{{ result.target }}</p>
       <p class="result-summary">{{ result.summary|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
       <p class="result-summary">{{ result.explanation|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
-      {% if not result.virustotal or result.virustotal.status not in ('Report found', 'Submitted') %}<p class="scanner-privacy-note">CyberShield's local checks are not an antivirus scan. A connected multi-engine report requires an existing hash record or the explicit upload option; no antivirus verdict is inferred from local checks.</p>{% endif %}
+      {% if not result.virustotal or result.virustotal.status not in ('Report found', 'Submitted') %}<p class="scanner-privacy-note">CyberShield's local checks are not an antivirus scan. {% if result.external_scan %}Vendor results are unavailable or still processing; no clean verdict is inferred.{% else %}External vendor scanning was not selected, so the file was not sent to that service.{% endif %}</p>{% endif %}
       {% if result.analysis_scope %}<p class="scanner-privacy-note">{{ result.analysis_scope|replace('VirusTotal', 'CyberShield multi-engine') }}</p>{% endif %}
       <div class="scan-detail-facts">{% for label, value in result.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{{ value|replace('VirusTotal', 'CyberShield multi-engine') }}</strong></div>{% endfor %}<div class="hash-fact"><span>SHA-256</span><code>{{ result.sha256 }}</code></div></div>
       {% if result.virustotal %}
