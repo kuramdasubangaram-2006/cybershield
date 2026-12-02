@@ -383,7 +383,8 @@ def analyze_url_live(value):
     apply_url_threat_intel(result, threat_intel)
     try:
         site = inspect_public_site(value)
-    except (OSError, ValueError, http.client.HTTPException):
+    except Exception:
+        current_app.logger.exception("Public page inspection failed for URL scan")
         result["facts"]["Live website review"] = "Not completed"
         result["indicators"].append("Public page details could not be gathered. The separate threat-list lookup status is shown below.")
         result["site_explanation"] = "The limited read-only page request did not complete."
@@ -421,6 +422,7 @@ def apply_file_virustotal_result(result, report):
     result["virustotal"] = report
     if report["status"] == "Submitted":
         result["facts"]["VirusTotal reputation"] = "Submitted for provider analysis; detections are not ready yet."
+        result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; VirusTotal submission is still processing."
         result["summary"] += " The file was submitted to VirusTotal with explicit consent; vendor counts are not available yet."
         result["analysis_scope"] = (
             "Static local inspection plus an explicitly consented VirusTotal file submission. "
@@ -428,6 +430,7 @@ def apply_file_virustotal_result(result, report):
         )
         return
     if report["status"] != "Report found":
+        result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; VirusTotal did not return a completed vendor report."
         result["facts"]["VirusTotal reputation"] = (
             "No existing hash report returned for this lookup; this request did not upload the file." if report["status"] == "No prior report" else
             "Not checked — optional API key is not configured." if report["status"] == "Not configured" else
@@ -439,6 +442,7 @@ def apply_file_virustotal_result(result, report):
     suspicious = stats.get("suspicious", 0)
     total = sum(stats.values())
     result["facts"]["VirusTotal detections"] = f"{malicious} malicious / {total} engines; {suspicious} suspicious"
+    result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; see the separate VirusTotal vendor results."
     result["analysis_scope"] = (
         "Static local inspection plus an existing VirusTotal report looked up by SHA-256. "
         "The file bytes were not uploaded or executed; vendor results reflect VirusTotal's last available analysis."
@@ -453,8 +457,12 @@ def apply_file_virustotal_result(result, report):
             result["risk"] = "Medium"
         result["label"] = "VirusTotal reports suspicious detections"
         result["summary"] += f" VirusTotal's existing hash report shows {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engines."
+    elif total > 0:
+        result["label"] = "No detections reported by VirusTotal"
+        result["summary"] += f" VirusTotal's returned analysis reports no malicious or suspicious detections across {total} engine results. This is not an absolute safety guarantee."
+        result["facts"]["VirusTotal verdict"] = f"No malicious or suspicious detections reported by {total} engine results; not an absolute safety guarantee."
     else:
-        result["facts"]["VirusTotal verdict"] = "No malicious or suspicious verdicts in the returned report; not a guarantee of safety."
+        result["facts"]["VirusTotal verdict"] = "The report returned no engine results; file reputation remains unknown."
     result["explanation"] += " VirusTotal data is shown separately from CyberShield's local static checks; neither result alone guarantees safety."
 
 
@@ -2354,19 +2362,28 @@ def run_scan_page(module, page_title, description, analyzer):
                 result = analyzer(submitted_value)
             except ValueError as error:
                 flash(str(error), "error")
+            except Exception:
+                current_app.logger.exception("Scan analysis failed for module %s", module)
+                flash("Analysis could not be completed. Please try again later. The failure was recorded for review.", "error")
             else:
                 if user is None:
                     record_guest_scan()
                 else:
-                    db = get_db()
-                    scan_cursor = db.execute(
-                        "INSERT INTO scans (user_id, module, target, risk, summary, analysis_details) "
-                        "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-                        (user["id"], module, result["target"], result["risk"], result["summary"],
-                         json.dumps(persisted_analysis_details(result), ensure_ascii=False)),
-                    )
-                    db.commit()
-                    result["scan_id"] = scan_cursor.fetchone()["id"]
+                    try:
+                        db = get_db()
+                        scan_cursor = db.execute(
+                            "INSERT INTO scans (user_id, module, target, risk, summary, analysis_details) "
+                            "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                            (user["id"], module, result["target"], result["risk"], result["summary"],
+                             json.dumps(persisted_analysis_details(result), ensure_ascii=False)),
+                        )
+                        db.commit()
+                        result["scan_id"] = scan_cursor.fetchone()["id"]
+                    except Exception:
+                        get_db().rollback()
+                        current_app.logger.exception("Could not save scan result for module %s", module)
+                        result = None
+                        flash("Analysis finished, but the report could not be saved. Please try again later.", "error")
 
     return render_template(
         "scanner.html",

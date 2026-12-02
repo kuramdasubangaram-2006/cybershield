@@ -1871,6 +1871,35 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .dashboard-page .dashboard-content .report-result .cvss-vector { white-space: normal; overflow-wrap: anywhere; }
 .dashboard-page .dashboard-content.scan-detail-page .cve-reference,
 .dashboard-page .dashboard-content .report-result .cve-reference { color: #72dcff; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+:root {
+  --severity-info: #8da6c4;
+  --severity-unclassified: #667c9d;
+  --severity-low: #49c7ff;
+  --severity-medium: #a981ff;
+  --severity-high: #ffb84d;
+  --severity-critical: #ff5f7a;
+}
+.log-summary-chart-row { display: grid; grid-template-columns: minmax(180px, 1fr) 180px; align-items: center; gap: 24px; }
+.severity-donut { width: 164px; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 25px rgba(26, 173, 239, .2); position: relative; }
+.severity-donut::before { content: ""; position: absolute; width: 104px; aspect-ratio: 1; border-radius: 50%; background: #0b1b35; }
+.severity-donut > span { z-index: 1; display: grid; text-align: center; font-size: 1.45rem; font-weight: 800; }
+.severity-donut small { font-size: .68rem; font-weight: 600; }
+.severity-legend { display: flex; flex-wrap: wrap; gap: 9px 16px; padding: 0; margin: 12px 0 0; list-style: none; }
+.severity-legend li { display: inline-flex; align-items: center; gap: 7px; }
+.severity-swatch { width: 10px; height: 10px; border-radius: 3px; }
+.severity-swatch-info { background: var(--severity-info); }
+.severity-swatch-unclassified { background: var(--severity-unclassified); }
+.severity-swatch-low { background: var(--severity-low); }
+.severity-swatch-medium { background: var(--severity-medium); }
+.severity-swatch-high { background: var(--severity-high); }
+.severity-swatch-critical { background: var(--severity-critical); }
+.dashboard-page .dashboard-content .report-result .report-more { border-top: 1px solid rgba(143, 174, 219, .2); padding-top: 10px; }
+.dashboard-page .dashboard-content .report-result .report-more > summary { color: #86ddff; cursor: pointer; font-weight: 700; }
+@media (max-width: 640px) {
+  .log-summary-chart-row { grid-template-columns: 1fr; }
+  .severity-donut { width: 140px; justify-self: center; }
+  .severity-donut::before { width: 90px; }
+}
 .dashboard-page .dashboard-content.scan-detail-page .report-source-links,
 .dashboard-page .dashboard-content .report-result .report-source-links { display: flex; flex-wrap: wrap; gap: 9px 16px; margin: 12px 0; }
 .dashboard-page .dashboard-content.scan-detail-page .report-source-links a,

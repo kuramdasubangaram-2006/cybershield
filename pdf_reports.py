@@ -12,6 +12,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.graphics.shapes import Drawing, Rect, String
+from reportlab.graphics.charts.piecharts import Pie
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 
@@ -23,7 +24,7 @@ def _pdf_text(value):
 
 
 def _severity_summary_chart(events):
-    """Draw a compact chart of the severity labels present in submitted logs."""
+    """Draw a compact pie chart using severity labels present in submitted logs."""
     if isinstance(events, dict):
         labels = Counter({str(label).upper(): int(count) for label, count in events.items()})
     else:
@@ -33,13 +34,10 @@ def _severity_summary_chart(events):
         )
     order = ["CRITICAL", "HIGH", "MEDIUM", "WARNING", "ERROR", "NOTICE", "INFO", "LOW", "INFORMATIONAL", "UNCLASSIFIED", "NONE", "DEBUG", "NOT SPECIFIED"]
     rows = sorted(labels.items(), key=lambda item: (order.index(item[0]) if item[0] in order else len(order), item[0]))
+    rows = [(label, count) for label, count in rows if count > 0]
     width = 174 * mm
-    row_height = 8 * mm
-    height = max(20 * mm, (len(rows) + 1) * row_height)
+    height = 62 * mm
     drawing = Drawing(width, height)
-    bar_x = 36 * mm
-    bar_width = 122 * mm
-    max_count = max(labels.values(), default=1)
     palette = {
         "CRITICAL": colors.HexColor("#bd2633"),
         "HIGH": colors.HexColor("#dc5a36"),
@@ -55,12 +53,26 @@ def _severity_summary_chart(events):
         "DEBUG": colors.HexColor("#718397"),
         "NOT SPECIFIED": colors.HexColor("#718397"),
     }
+    if not rows:
+        drawing.add(String(0, height / 2, "No recognized severity labels in the supplied records.", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#263746")))
+        return drawing
+    pie = Pie()
+    pie.x = 2 * mm
+    pie.y = 1 * mm
+    pie.width = 56 * mm
+    pie.height = 56 * mm
+    pie.data = [count for _, count in rows]
+    pie.labels = [""] * len(rows)
+    pie.sideLabels = False
+    pie.slices.strokeWidth = 0.5
+    pie.slices.strokeColor = colors.white
+    for index, (label, _) in enumerate(rows):
+        pie.slices[index].fillColor = palette.get(label, colors.HexColor("#247aa5"))
+    drawing.add(pie)
     for index, (label, count) in enumerate(rows):
-        y = height - (index + 1) * row_height + 2 * mm
-        drawing.add(String(0, y + 1.5 * mm, _pdf_text(label), fontName="Helvetica", fontSize=7, fillColor=colors.HexColor("#263746")))
-        drawn_width = max(2 * mm, bar_width * count / max_count)
-        drawing.add(Rect(bar_x, y, drawn_width, 4 * mm, fillColor=palette.get(label, colors.HexColor("#247aa5")), strokeColor=None))
-        drawing.add(String(bar_x + drawn_width + 2 * mm, y + 1 * mm, str(count), fontName="Helvetica-Bold", fontSize=7, fillColor=colors.HexColor("#263746")))
+        y = height - (index + 1) * 8 * mm
+        drawing.add(Rect(68 * mm, y, 3 * mm, 3 * mm, fillColor=palette.get(label, colors.HexColor("#247aa5")), strokeColor=None))
+        drawing.add(String(74 * mm, y, f"{_pdf_text(label.title())}: {count}", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#263746")))
     return drawing
 
 
@@ -146,9 +158,17 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
                     f"{item.get('name', 'Vendor')} — {item.get('category', 'unrated')}: {item.get('result', 'No result')}"
                     for item in vt_report["engines"] if isinstance(item, dict)
                 ])
+        elif vt_report.get("status") == "Submitted":
+            add_section("VirusTotal vendor analysis", [
+                "Pending: VirusTotal is still processing the submitted file. No clean or malicious verdict is available yet. Upload the same file again later without selecting the submit option to check for a completed report.",
+            ])
+        elif vt_report.get("status") == "No prior report":
+            add_section("VirusTotal vendor analysis", [
+                "No existing hash report was found. The file was not uploaded for analysis, so its vendor reputation is unknown.",
+            ])
         else:
             add_section("VirusTotal vendor analysis", [
-                f"{vt_report.get('status', 'Unavailable')}. No vendor score is available; CyberShield did not infer a clean verdict or submit the URL/file."
+                f"{vt_report.get('status', 'Unavailable')}. No completed vendor score is available; CyberShield did not infer a clean verdict."
             ])
 
     if details.get("explanation"):
@@ -229,44 +249,43 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
                     story.append(Paragraph(f"<b>{label}:</b> {escape(_pdf_text(value)).replace(chr(10), '<br/>')}", small_style))
     if details.get("log_events") and scan["module"] == "Log Analysis":
         events = details["log_events"]
-        story.append(Paragraph("Log findings summary", heading_style))
-        story.append(paragraph(f"{len(events)} parsed event(s). The table summarizes recognized fields; missing values are not inferred.", small_style))
+        story.append(Paragraph("Log analysis summary", heading_style))
+        story.append(paragraph(f"{len(events)} parsed record(s). Counts and fields below come only from the supplied log data.", small_style))
         if details.get("log_severity_counts"):
             story.append(_severity_summary_chart(details["log_severity_counts"]))
-        rows = [[paragraph(label, small_style) for label in ("Time / line", "Event", "Severity", "Source", "Destination", "Protocol", "CVE / CVSS")]]
-        for event in events[:250]:
-            source = str(event.get("source_ip", "Not present"))
-            if event.get("source_port") not in (None, "Not present"):
-                source += f":{event['source_port']}"
-            destination = str(event.get("destination_ip", "Not present"))
-            if event.get("destination_port") not in (None, "Not present"):
-                destination += f":{event['destination_port']}"
-            cve_cvss = ", ".join(event.get("cves", [])) or "—"
-            cvss = event.get("cvss_as_reported")
-            if cvss in (None, "Not present"):
-                cvss = event.get("cvss_base_calculated")
-            if cvss not in (None, "Not calculated", "Not present"):
-                cve_cvss += f" / {cvss}"
-            rows.append([
-                paragraph(f"{event.get('timestamp', '—')}<br/>Line {event.get('line', '—')}", small_style),
-                paragraph(event.get("event", "Event"), small_style),
-                paragraph(event.get("severity", "Not specified"), small_style),
-                paragraph(source, small_style), paragraph(destination, small_style),
-                paragraph(event.get("protocol", "—"), small_style), paragraph(cve_cvss, small_style),
-            ])
-        concise_table = Table(rows, colWidths=[29 * mm, 33 * mm, 17 * mm, 27 * mm, 27 * mm, 17 * mm, 25 * mm], repeatRows=1, hAlign="LEFT")
-        concise_table.setStyle(TableStyle([
+        counts = details.get("counts") or {}
+        cves = sorted({str(cve).upper() for event in events for cve in event.get("cves", []) if re.fullmatch(r"CVE-\d{4}-\d{4,}", str(cve), re.I)})
+        ips = sorted({str(event.get(key)) for event in events for key in ("source_ip", "destination_ip") if event.get(key) not in (None, "Not present")})
+        rows = [[paragraph("Measure", small_style), paragraph("Observed", small_style)]]
+        for label, value in (
+            ("Log lines reviewed", details.get("line_count", len(events))),
+            ("Authentication failures", counts.get("authentication_failures", "Not available")),
+            ("Repeated failure sources", counts.get("repeated_failure_sources", "Not available")),
+            ("Failure sources followed by success", counts.get("failures_then_success", "Not available")),
+            ("Unique source/destination IPs identified", len(ips)),
+            ("Distinct CVE identifiers present", len(cves)),
+        ):
+            rows.append([paragraph(label, small_style), paragraph(str(value), small_style)])
+        summary_table = Table(rows, colWidths=[95 * mm, 78 * mm], repeatRows=1, hAlign="LEFT")
+        summary_table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e2f2f5")),
             ("BOX", (0, 0), (-1, -1), 0.45, colors.HexColor("#cbd9df")),
             ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d8e3e8")),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
-        story.append(concise_table)
-        if len(events) > 250:
-            story.append(paragraph(f"Showing the first 250 of {len(events)} parsed events in this PDF. The source text was not retained.", small_style))
-        story.append(paragraph("CVE/CVSS values appear only when present in the submitted data; they are not independently validated. Log activity does not itself establish a CVE vulnerability.", small_style))
+        story.append(summary_table)
+        if cves:
+            story.append(paragraph("CVE IDs present: " + ", ".join(cves[:30]), small_style))
+        if ips:
+            story.append(paragraph("Identified IPs: " + ", ".join(ips[:30]), small_style))
+        recommendations = [str(item) for item in details.get("recommendations", []) if item]
+        if recommendations:
+            story.append(Paragraph("Recommended actions", heading_style))
+            for item in recommendations[:5]:
+                story.append(paragraph("• " + item, small_style))
+        story.append(paragraph("CVE/CVSS values appear only when supplied. CVSS v3.1 is calculated only from a complete supplied vector; vulnerabilities and affected assets are not independently verified. This is a log review, not a Nessus scan.", small_style))
 
     if details.get("log_events") and scan["module"] != "Log Analysis":
         events = details["log_events"]

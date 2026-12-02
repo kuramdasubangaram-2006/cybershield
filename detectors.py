@@ -1085,9 +1085,10 @@ def analyze_logs(value):
         indicators.append(
             f"The input reports {len(reported_vulnerability_events)} vulnerability finding(s). CVE identifiers, affected products, and scanner results were not independently verified."
         )
-    for event in high_cvss_vulnerability_events:
+    if high_cvss_vulnerability_events:
+        highest_cvss = max(float(event["cvss_base_calculated"]) for event in high_cvss_vulnerability_events)
         indicators.append(
-            f"A reported vulnerability finding has a calculated CVSS v3.1 Base score of {event['cvss_base_calculated']} ({event['cvss_severity']}) from the supplied vector. Confirm the vector, affected asset, and remediation status in the source scanner."
+            f"{len(high_cvss_vulnerability_events)} reported finding(s) have a supplied CVSS v3.1 vector calculating to 7.0 or higher; highest calculated Base score: {highest_cvss:.1f}. Verify the vector, affected asset, and scanner evidence."
         )
     if counts["privileged_events"]:
         indicators.append(f"Found {counts['privileged_events']} line(s) mentioning privileged commands; confirm they were expected.")
@@ -1101,9 +1102,12 @@ def analyze_logs(value):
         "data_or_policy_events": "data or policy events",
         "dns_or_domain_events": "DNS or domain events",
     }
-    for name, count in event_categories.items():
-        if count:
-            indicators.append(f"Found {count} line(s) matching {category_labels[name]} wording. Review the original event details in your trusted log source.")
+    matched_categories = [
+        f"{category_labels[name]}: {count}"
+        for name, count in event_categories.items() if count
+    ]
+    if matched_categories:
+        indicators.append("Category matches (wording only): " + "; ".join(matched_categories) + ".")
 
     needs_review = bool(
         failed or counts["privileged_events"] or counts["account_changes"]
@@ -1118,7 +1122,11 @@ def analyze_logs(value):
     # suspicious rather than confirmed compromise.
     high_risk = bool(burst_failure_sources or failures_then_success or high_cvss_vulnerability_events)
     if high_risk:
-        recommendations = ["Review the matching events and affected assets in the original system. Confirm scanner evidence and remediation status, and follow your organization's incident process if the activity was not expected."]
+        recommendations = []
+        if burst_failure_sources or failures_then_success:
+            recommendations.append("Check the affected account and source IP in the identity provider; verify the successful session. If unauthorized, reset credentials, revoke sessions, and enable or enforce MFA.")
+        if high_cvss_vulnerability_events:
+            recommendations.append("Verify the CVE, product/version, asset, and evidence in the source scanner. Apply the vendor fix, validate the installed version, then rescan; prioritize any confirmed CISA KEV entry.")
         explanations = []
         if burst_failure_sources or failures_then_success:
             explanations.append("The log contains a correlated authentication pattern: at least five failures from one source within five minutes, or a successful login from a source that had earlier failures. This is a high-priority review lead, not proof that an account was compromised.")
@@ -1126,7 +1134,15 @@ def analyze_logs(value):
             explanations.append("The log also reports a vulnerability finding with a calculated CVSS v3.1 Base score of 7.0 or higher from a supplied vector. The score math was calculated locally; the CVE, affected asset, scanner evidence, and remediation state were not independently verified.")
         explanation = " ".join(explanations)
     elif needs_review:
-        recommendations = ["Review the matching log entries in context. Confirm any reported vulnerability against the source scanner and affected asset before acting."]
+        recommendations = []
+        if failed or rapid_failure_sources or repeated_failure_sources:
+            recommendations.append("Compare authentication failures with expected activity. Check the account and source IP; use rate limits or lockout controls only if appropriate for your environment.")
+        if counts["privileged_events"] or counts["account_changes"]:
+            recommendations.append("Compare privileged actions and account changes with approved change records; investigate or revert only actions confirmed as unauthorized.")
+        if reported_vulnerability_events:
+            recommendations.append("Verify reported CVEs, product/version, affected asset, and evidence in the source scanner. If confirmed, follow the vendor advisory, patch, and rescan.")
+        if any(event_categories.values()) and not recommendations:
+            recommendations.append("Open matching events in the original log source and validate the event context before taking action.")
         if reported_vulnerability_events and not (failed or counts["privileged_events"] or counts["account_changes"] or any(event_categories.values())):
             explanation = "The input reports one or more vulnerability findings, but no complete CVSS v3.1 vector at High or Critical severity was available. CyberShield did not verify the CVE, affected product, scanner evidence, or remediation status."
         elif failed and rapid_failure_sources:

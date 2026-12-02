@@ -29,11 +29,14 @@
           <div class="vt-score-grid"><div class="vt-score malicious"><span>Malicious</span><strong>{{ details.virustotal.stats.get('malicious', 0) }}</strong></div><div class="vt-score suspicious"><span>Suspicious</span><strong>{{ details.virustotal.stats.get('suspicious', 0) }}</strong></div><div class="vt-score harmless"><span>Clean / harmless</span><strong>{{ details.virustotal.stats.get('harmless', 0) }}</strong></div><div class="vt-score undetected"><span>Unrated / other</span><strong>{{ vt_total - details.virustotal.stats.get('malicious', 0) - details.virustotal.stats.get('suspicious', 0) - details.virustotal.stats.get('harmless', 0) }}</strong></div></div>
           <p class="scanner-privacy-note">Engine score: {{ details.virustotal.stats.get('malicious', 0) }} malicious / {{ vt_total }} total engine results. This is not a CVSS score and zero detections do not guarantee safety.</p>
           <details class="vt-vendor-list"><summary>View {{ details.virustotal.engines|length }} vendor results</summary><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Security vendor</th><th>Result</th><th>Verdict</th></tr></thead><tbody>{% for engine in details.virustotal.engines %}<tr><td>{{ engine.name }}</td><td>{{ engine.result }}</td><td><span class="vt-category vt-category-{{ engine.category }}">{% if engine.category == 'harmless' %}Clean{% elif engine.category in ('undetected', 'failure', 'type-unsupported') %}Unrated{% else %}{{ engine.category|title }}{% endif %}</span></td></tr>{% endfor %}</tbody></table></div></details>
-        {% else %}<p>No vendor score is available for this report. CyberShield does not infer a clean verdict.</p>{% endif %}
+        {% elif details.virustotal.status == 'Submitted' %}<p><strong>Pending:</strong> VirusTotal is still analyzing this file. No safe or malicious verdict is available yet. To check again, upload the same file later without selecting the submit checkbox.</p>
+        {% elif details.virustotal.status == 'No prior report' %}<p>No existing VirusTotal report was found for this file hash. The file was not uploaded, so its reputation is unknown.</p>
+        {% elif details.virustotal.status == 'Not configured' %}<p>VirusTotal lookup is not configured, so no vendor verdict is available. CyberShield's local checks are not an antivirus scan.</p>
+        {% else %}<p>No completed vendor score is available. The file reputation is unknown; CyberShield does not infer a clean verdict.</p>{% endif %}
       </div>
     {% endif %}
     {% if details.analysis_scope and scan.module == 'Log Analysis' %}<details class="report-more"><summary>Analysis limits</summary><p class="role-note left-note">Local text-pattern review only. CVE, product, and scanner findings are not independently verified; no external reputation lookup was performed.</p></details>{% endif %}
-    <div class="indicator-block detail-explanation"><h4>Detailed explanation</h4><p>{{ details.explanation or "Detailed findings are not available for this older scan. New scans include the checks and recommendations." }}</p></div>
+    <div class="indicator-block detail-explanation"><h4>Detailed explanation</h4><p>{% if scan.module == 'File Analyzer' and details.get('virustotal') %}CyberShield's local review checks file metadata and supported structural indicators; it is not a local antivirus scan. VirusTotal status and any returned vendor verdicts are shown separately below.{% else %}{{ details.explanation or "Detailed findings are not available for this older scan. New scans include the checks and recommendations." }}{% endif %}</p></div>
     <p class="role-note left-note">
       {% if scan.module == 'IP Detection' %}Address format and network range were checked locally; the IP was not contacted and no reputation lookup was made.
       {% elif scan.module == 'URL Scanner' and details.site_explanation %}A limited read-only request gathered public page metadata; JavaScript was not run, forms were not submitted, and linked files were not fetched. {% if details.virustotal.status == 'Submitted' %}The URL was submitted to VirusTotal after explicit opt-in.{% else %}VirusTotal was queried only for an existing report; the URL was not submitted.{% endif %}
@@ -45,7 +48,7 @@
     </p>
     <div class="scan-detail-facts">
       <div><span>Risk level</span><strong>{{ scan.risk|risk_level }}</strong></div>
-      {% if details.facts %}{% for label, value in details.facts.items() %}<div><span>{{ label }}</span><strong>{{ value }}</strong></div>{% endfor %}{% endif %}
+      {% if details.facts %}{% for label, value in details.facts.items() %}<div><span>{{ label }}</span><strong>{% if scan.module == 'File Analyzer' and label == 'Antivirus / file reputation' and details.virustotal %}Local antivirus was not run; see the separate VirusTotal status above.{% else %}{{ value }}{% endif %}</strong></div>{% endfor %}{% endif %}
       {% if details.sha256 %}<div><span>SHA-256</span><strong>{{ details.sha256 }}</strong></div>{% endif %}
     </div>
   </section>
@@ -86,24 +89,13 @@
   {% if details.log_events %}
     <section class="content-panel">
       <div class="panel-heading"><div><h3>Log findings summary</h3><p>{{ details.log_events|length }} parsed event(s); fields below come from the supplied log data.</p></div></div>
-      <div class="table-responsive"><table class="table table-sm align-middle log-events-table"><thead><tr><th>Time / line</th><th>Event</th><th>Severity</th><th>Source</th><th>Destination</th><th>Protocol</th><th>CVE / CVSS</th></tr></thead><tbody>
-      {% for event in details.log_events %}<tr><td>{{ event.timestamp }}<br><small>Line {{ event.line }}</small></td><td>{{ event.event }}</td><td>{{ event.severity }}</td><td><code>{{ event.source_ip }}{% if event.source_port != 'Not present' %}:{{ event.source_port }}{% endif %}</code>{% if event.other_ips %}<br><small>Unattributed: {{ event.other_ips|join(', ') }}</small>{% endif %}</td><td><code>{{ event.destination_ip }}{% if event.destination_port != 'Not present' %}:{{ event.destination_port }}{% endif %}</code></td><td>{{ event.protocol }}</td><td>{% if event.cves %}{{ event.cves|join(', ') }}{% else %}—{% endif %}{% if event.cvss_as_reported != 'Not present' %}<br>CVSS {{ event.cvss_as_reported }}{% elif event.cvss_base_calculated != 'Not calculated' %}<br>CVSS {{ event.cvss_base_calculated }}{% endif %}</td></tr>{% endfor %}
-      </tbody></table></div>
-      <p class="scanner-privacy-note">CVE/CVSS values are not independently validated. No value is inferred where the supplied log has none.</p>
-    </section>
-    {% if false %}<section class="content-panel">
-      <div class="panel-heading"><div><h3>Parsed log events and network details</h3><p>Every non-empty input line is included. Unlabelled addresses are not guessed as source or destination. CVSS describes vulnerability severity, not the overall log activity risk.</p></div></div>
       {% if details.log_severity_counts %}
-        <div class="indicator-block"><h4>Log severity distribution</h4><p>Counts use the severity labels present in each log line. “Unclassified” means no recognized severity label was provided.</p>
-          <div class="nessus-severity-bars" role="img" aria-label="Log severity counts">
-            {% for severity, count in details.log_severity_counts.items() %}
-              <div class="nessus-severity-row severity-{{ severity|lower }}"><span>{{ severity }}</span><span class="nessus-severity-track"><span class="nessus-bar-{{ severity|lower }}" style="width: {{ (count * 100 / (details.log_events|length))|round(1) }}%"></span></span><strong>{{ count }}</strong></div>
-            {% endfor %}
-          </div>
-        </div>
+        {% set chart = namespace(total=0, start=0) %}{% for severity, count in details.log_severity_counts.items() %}{% set chart.total = chart.total + count %}{% endfor %}
+        {% if chart.total > 0 %}<div class="indicator-block log-summary-chart-row"><div><h4>Log severity</h4><p>Labels extracted from the supplied log. Unclassified means no recognized label was present.</p><ul class="severity-legend">{% for severity, count in details.log_severity_counts.items() if count %}<li><span class="severity-swatch severity-swatch-{{ severity|lower }}"></span>{{ severity }} <strong>{{ count }}</strong></li>{% endfor %}</ul></div><div class="severity-donut" role="img" aria-label="Severity distribution across {{ chart.total }} log records" style="background: conic-gradient({% for severity, count in details.log_severity_counts.items() if count %}{% set end = chart.start + (count * 100 / chart.total) %}var(--severity-{{ severity|lower }}) {{ chart.start|round(2) }}% {{ end|round(2) }}%{% if not loop.last %}, {% endif %}{% set chart.start = end %}{% endfor %})"><span>{{ chart.total }}<small>records</small></span></div></div>{% endif %}
       {% endif %}
-      <div class="table-responsive">
-        <table class="table table-sm align-middle log-events-table">
+      {% if details.recommendations %}<div class="indicator-block mitigation-guidance"><h4>Mitigation</h4><ul class="detail-list">{% for item in details.recommendations %}<li>{{ item }}</li>{% endfor %}</ul><div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div></div>{% endif %}
+      <details class="report-more"><summary>View parsed records ({{ details.log_events|length }})</summary>
+        <div class="table-responsive"><table class="table table-sm align-middle log-events-table">
           <thead><tr><th>Line / time</th><th>Event / level</th><th>Source IP : port</th><th>Destination IP : port</th><th>Protocol</th><th>CVE IDs</th><th>CVSS details</th></tr></thead>
           <tbody>{% for event in details.log_events %}
             <tr>
@@ -120,23 +112,10 @@
               <pre class="log-line-excerpt">{{ event.line_excerpt }}</pre>
             </details></td></tr>
           {% endfor %}</tbody>
-        </table>
-      </div>
+        </table></div>
       <p class="scanner-privacy-note">CVE IDs and vectors are not independently checked against a vulnerability database. A CVSS v3.1 Base score is calculated from a complete vector as supplied; no score is assigned without one. Common credential fields are redacted before saving excerpts.</p>
-      {% set vuln_info = namespace(found=false, log4shell=false) %}{% for event in details.log_events %}{% if event.cves or event.cvss_as_reported != 'Not present' or event.cvss_vector_as_reported != 'Not present' %}{% set vuln_info.found = true %}{% endif %}{% if 'CVE-2021-44228' in event.cves %}{% set vuln_info.log4shell = true %}{% endif %}{% endfor %}
-      {% if vuln_info.found %}<div class="indicator-block mitigation-guidance"><h4>Mitigation</h4>
-        {% if vuln_info.log4shell %}
-        <p><strong>CVE-2021-44228 (Log4Shell):</strong> verify whether the affected application loads Apache <code>log4j-core</code> and confirm its runtime version. A log entry alone does not prove that the application is vulnerable.</p>
-        <ol class="detail-list"><li>If an affected version is present, upgrade to a currently supported Log4j 2.x release that includes this and later security fixes; do not stop at 2.15.0.</li><li>Rebuild and redeploy affected services, verify the loaded JAR version, then rescan.</li><li>Until patched, restrict exposure or isolate the service where safe. If exploitation is suspected, preserve logs and follow incident response.</li></ol>
-        <div class="report-source-links"><a href="https://logging.apache.org/security.html" target="_blank" rel="noopener noreferrer">Apache Log4j security advisories</a><a href="https://nvd.nist.gov/vuln/detail/CVE-2021-44228" target="_blank" rel="noopener noreferrer">NIST NVD: CVE-2021-44228</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div>
-        {% else %}
-        <p>Confirm the affected product/version and finding in the source scanner; log text alone does not prove a system is vulnerable. If affected, follow the vendor advisory to patch, verify, and rescan. If patching is delayed, restrict exposure or isolate the service where safe. Prioritize CVEs in CISA KEV.</p>
-        <div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD: CVE details and vendor references</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA: actively exploited CVEs</a><a href="https://www.cisa.gov/sites/default/files/publications/Federal_Government_Cybersecurity_Incident_and_Vulnerability_Response_Playbooks_508C.pdf" target="_blank" rel="noopener noreferrer">CISA: response guidance</a></div>
-        {% endif %}
-        <p class="scanner-privacy-note">General guidance only. Use the affected product’s vendor advisory for the exact fix.</p>
-      </div>{% endif %}
+      </details>
     </section>
-  {% endif %}
   {% endif %}
   {% if scan.module == 'Log Analysis' and not details.log_events %}
     <section class="content-panel"><div class="empty-state"><strong>Line-level details are unavailable for this earlier scan</strong><p>The original log text was not retained when this scan was created. Run the analysis again to generate a detailed report with sanitized line excerpts and recognized fields.</p></div></section>
@@ -144,8 +123,8 @@
 
   {% if details.indicators %}
     <section class="content-panel">
-      <div class="panel-heading"><div><h3>Why this result was assigned</h3><p>These are the indicators matched by CyberShield's local checks.</p></div></div>
-      <ul class="detail-list">{% for item in details.indicators %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% if scan.module == 'Log Analysis' %}<details class="report-more"><summary>Matched indicators</summary><ul class="detail-list">{% for item in details.indicators %}<li>{{ item }}</li>{% endfor %}</ul></details>
+      {% else %}<div class="panel-heading"><div><h3>Why this result was assigned</h3><p>These are the indicators matched by CyberShield's local checks.</p></div></div><ul class="detail-list">{% for item in details.indicators %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
     </section>
   {% endif %}
 
@@ -167,6 +146,8 @@
     <div class="panel-heading"><div><h3>How to read this risk level</h3><p>CyberShield uses local checks and cannot guarantee that an item is safe.</p></div></div>
     <p class="result-summary">
       {% if details.nessus_findings %}The overall level reflects the highest Nessus severity included in this import. It is a source scanner result, not an independent CyberShield verification.
+      {% elif scan.risk|risk_level == 'Info' and scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' and details.get('virustotal', {}).get('stats', {}).get('malicious', 0) == 0 and details.get('virustotal', {}).get('stats', {}).get('suspicious', 0) == 0 and details.get('virustotal', {}).get('stats', {}).values()|sum > 0 %}No malicious or suspicious detections were reported in the returned VirusTotal analysis. That is a positive vendor result, but it cannot guarantee a file is safe; review the vendor count and local findings above.
+      {% elif scan.risk|risk_level == 'Info' and scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' %}The local checks found no configured warning, but the VirusTotal analysis is still pending. No clean verdict is available yet.
       {% elif scan.risk|risk_level == 'Info' %}Info means these checks found no configured warning. The item may still be risky because live reputation and antivirus checks were not performed.
       {% elif scan.risk|risk_level == 'Low' %}Low means one or more caution signs matched. Review the indicators and context before acting.
       {% elif scan.risk|risk_level == 'Medium' %}Medium means the imported source scanner reported a medium-severity finding. Verify the asset and evidence in the original scanner.
