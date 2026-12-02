@@ -352,6 +352,30 @@ def virustotal_submit_file(filename, content, api_key):
     return {"source": "VirusTotal", "status": "Submitted", "analysis_id": str(analysis_id or "")[:200], "stats": {}, "engines": []}
 
 
+def virustotal_file_analysis_status(analysis_id, api_key):
+    """Check whether an explicitly submitted file analysis has finished."""
+    if not api_key:
+        return "Not configured"
+    if not isinstance(analysis_id, str) or not analysis_id or len(analysis_id) > 200:
+        return "Unavailable"
+    try:
+        response = requests.get(
+            f"https://www.virustotal.com/api/v3/analyses/{analysis_id}",
+            headers={"x-apikey": api_key},
+            timeout=(3, 8),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return "Unavailable"
+    if response.status_code != 200:
+        return "Unavailable"
+    try:
+        status = response.json().get("data", {}).get("attributes", {}).get("status")
+    except (ValueError, AttributeError):
+        return "Unavailable"
+    return "Completed" if status == "completed" else "Submitted"
+
+
 def apply_url_threat_intel(result, threat_intel):
     result["virustotal"] = threat_intel
     if threat_intel["status"] == "Report found":
@@ -1920,6 +1944,68 @@ def create_app():
             details=details if isinstance(details, dict) else {},
             admin_view=viewer["role"] == "admin",
         )
+
+    @app.post("/scans/<int:scan_id>/refresh-file-analysis")
+    @login_required
+    def refresh_file_analysis(scan_id):
+        if not validate_csrf():
+            abort(400)
+        viewer = get_current_user()
+        db = get_db()
+        scan = db.execute(
+            "SELECT id, user_id, module, risk, summary, user_hidden_at, analysis_details "
+            "FROM scans WHERE id = ?",
+            (scan_id,),
+        ).fetchone()
+        if scan is None or (viewer["role"] != "admin" and (
+            scan["user_id"] != viewer["id"] or scan["user_hidden_at"] is not None
+        )):
+            abort(404)
+        try:
+            details = json.loads(scan["analysis_details"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            details = {}
+        report = details.get("virustotal") if isinstance(details, dict) else None
+        if scan["module"] != "File Analyzer" or not isinstance(report, dict) or report.get("status") != "Submitted":
+            flash("This file scan has no pending vendor analysis to check.", "error")
+            return redirect(url_for("scan_detail", scan_id=scan_id))
+
+        analysis_id = report.get("analysis_id")
+        api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
+        status = virustotal_file_analysis_status(analysis_id, api_key)
+        if status != "Completed":
+            flash(
+                "Vendor analysis is still processing. Check again shortly; no verdict is shown until results are ready."
+                if status == "Submitted" else
+                "Could not check the vendor analysis right now. Your saved scan is unchanged; try again later.",
+                "info" if status == "Submitted" else "error",
+            )
+            return redirect(url_for("scan_detail", scan_id=scan_id))
+
+        sha256 = details.get("sha256") if isinstance(details, dict) else None
+        completed_report = virustotal_lookup("files", sha256, api_key)
+        if completed_report.get("status") != "Report found":
+            flash("Analysis finished, but the completed vendor report is not available yet. Please check again shortly.", "info")
+            return redirect(url_for("scan_detail", scan_id=scan_id))
+
+        pending_suffix = " The file was submitted through CyberShield's optional multi-engine analysis; vendor counts are not ready yet."
+        base_summary = str(scan["summary"] or "").replace(pending_suffix, "")
+        result = {
+            "risk": scan["risk"],
+            "summary": base_summary,
+            "facts": details.get("facts", {}),
+            "explanation": details.get("explanation", ""),
+            "recommendations": details.get("recommendations", []),
+        }
+        apply_file_virustotal_result(result, completed_report)
+        details.update(persisted_analysis_details({**details, **result, "virustotal": completed_report}))
+        db.execute(
+            "UPDATE scans SET risk = ?, summary = ?, analysis_details = ? WHERE id = ?",
+            (result["risk"], result["summary"], json.dumps(details, ensure_ascii=False), scan_id),
+        )
+        db.commit()
+        flash("Vendor results are ready. The report and verdict chart have been updated.", "success")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
 
     @app.get("/scans/<int:scan_id>/report.pdf")
     @login_required

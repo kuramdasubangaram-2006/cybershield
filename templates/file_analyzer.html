@@ -66,7 +66,7 @@
           {% elif result.virustotal.status == 'No prior report' %}
             <p>No existing CyberShield multi-engine report matches this file hash. The file was not uploaded, so vendor results are unavailable.</p>
           {% elif result.virustotal.status == 'Submitted' %}
-            <p>Submitted for analysis. Vendor counts are not ready yet. Wait briefly, select the same file again, and run Analyze without checking this box to look up the completed report.</p>
+            <p>Submitted for analysis. Vendor counts are not ready yet.{% if result.scan_id %} <a href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open the saved scan</a> and use “Check analysis status” to refresh its report and chart.{% else %} Wait for processing, then select the same file again and analyze without the submit option to look up the completed report.{% endif %}</p>
           {% elif result.virustotal.status == 'Not configured' %}
             <p>Add the private multi-engine scanning API key in Render to enable existing-hash lookups. The key is never shown in the browser.</p>
           {% else %}<p>Vendor reputation is unknown because the lookup did not complete. No clean verdict is inferred.</p>{% endif %}
