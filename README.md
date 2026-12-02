@@ -46,6 +46,8 @@ Forgot-password email delivery uses the Brevo transactional email API over HTTPS
 
 Google sign-in uses OpenID Connect through Authlib. Create a Google OAuth client with the **Web application** type, add `https://cybershield-kb.onrender.com` as an authorized JavaScript origin and `https://cybershield-kb.onrender.com/auth/google/callback` as an authorized redirect URI, then add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to the Render service's private environment settings. Keep the secret private. The Google button stays disabled until both values are configured; a verified Google email signs into its matching account or creates a standard User account on first use.
 
+The URL Scanner and File Analyzer can show VirusTotal vendor results when `VIRUSTOTAL_API_KEY` is configured in Render's private environment settings. Existing reports are looked up using the URL or SHA-256. A new URL or file is sent only when the user checks the explicit submit option; VirusTotal may retain and share submitted indicators/files, so the UI warns against private data. If no report exists, vendor counts are unavailable and no safe verdict is inferred. VirusTotal's public API is limited to non-commercial/academic use and a low shared request quota; do not use it as a commercial service or antivirus replacement. See [VirusTotal API use cases and limits](https://docs.virustotal.com/docs/difference-public-private).
+
 For an existing hosted CyberShield Supabase database, run `supabase_app_controls.sql` once in the SQL Editor before deploying updates. It creates the private admin activity and scan-limit tables.
 
 ## Hosted deployment

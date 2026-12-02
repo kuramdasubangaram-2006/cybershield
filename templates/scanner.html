@@ -19,9 +19,10 @@
         <input class="form-control" id="target" name="target" type="text" value="{{ submitted_value }}" placeholder="Example: https://example.com" required maxlength="2048" autocomplete="off" spellcheck="false">
         <button class="btn sign-in-button scanner-button" type="submit">Analyze <span aria-hidden="true">→</span></button>
       </div>
+      <label class="vt-consent"><input type="checkbox" name="vt_submit_url" value="yes"><span>Optional multi-vendor scan: submit this full URL, including its query string, to VirusTotal. Submitted URLs may be retained and shared. Do not submit private links or URLs containing access tokens.</span></label>
     </form>{% endif %}
     {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
-    <p class="scanner-privacy-note"><span class="secure-dot"></span>A limited read-only request contacts the public website for page details; the site may log the request. CyberShield does not run scripts, submit forms, or fetch linked files. Threat reputation is not checked automatically.</p>
+    <p class="scanner-privacy-note"><span class="secure-dot"></span>A limited read-only request contacts the public website. With VirusTotal configured, the URL is sent for an existing-report lookup; selecting the optional checkbox submits it for a new scan and may add it to VirusTotal's shared dataset. Avoid URLs with private tokens. Page scripts and linked files are not fetched.</p>
   </section>
 
   {% if result %}
@@ -34,11 +35,37 @@
       <p class="result-summary">{{ result.summary }}</p>
       <p class="result-summary">{{ result.explanation }}</p>
       {% if result.site_explanation %}<div class="indicator-block"><h4>Public website details</h4><p>{{ result.site_explanation }}</p></div>{% endif %}
+      {% if result.virustotal %}
+        <div class="indicator-block vt-report-panel">
+          <h4>VirusTotal vendor analysis</h4>
+          <p><strong>{{ result.virustotal.status }}</strong>{% if result.virustotal.http_status %} (HTTP {{ result.virustotal.http_status }}){% endif %}</p>
+          {% if result.virustotal.status == 'Report found' %}
+            {% set vt_total = result.virustotal.stats.values()|sum %}
+            <div class="vt-score-grid">
+              <div class="vt-score malicious"><span>Malicious</span><strong>{{ result.virustotal.stats.get('malicious', 0) }}</strong></div>
+              <div class="vt-score suspicious"><span>Suspicious</span><strong>{{ result.virustotal.stats.get('suspicious', 0) }}</strong></div>
+              <div class="vt-score harmless"><span>Clean / harmless</span><strong>{{ result.virustotal.stats.get('harmless', 0) }}</strong></div>
+              <div class="vt-score undetected"><span>Unrated / other</span><strong>{{ vt_total - result.virustotal.stats.get('malicious', 0) - result.virustotal.stats.get('suspicious', 0) - result.virustotal.stats.get('harmless', 0) }}</strong></div>
+            </div>
+            <p class="scanner-privacy-note">Engine score: {{ result.virustotal.stats.get('malicious', 0) }} malicious / {{ vt_total }} total engine results. This is a vendor count, not CVSS, and a zero count does not prove safety.</p>
+            <details class="vt-vendor-list"><summary>View {{ result.virustotal.engines|length }} vendor results</summary>
+              <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Security vendor</th><th>Result</th><th>Verdict</th></tr></thead><tbody>
+                {% for engine in result.virustotal.engines %}<tr><td>{{ engine.name }}</td><td>{{ engine.result }}</td><td><span class="vt-category vt-category-{{ engine.category }}">{% if engine.category == 'harmless' %}Clean{% elif engine.category in ('undetected', 'failure', 'type-unsupported') %}Unrated{% else %}{{ engine.category|title }}{% endif %}</span></td></tr>{% endfor %}
+              </tbody></table></div>
+            </details>
+          {% elif result.virustotal.status == 'No prior report' %}
+            <p>No existing VirusTotal report was returned for this lookup. This request did not submit the URL, so no vendor score is available.</p>
+          {% elif result.virustotal.status == 'Submitted' %}
+            <p>Submitted for analysis. Vendor counts are not ready yet. Wait briefly, then run Analyze again without selecting the submit option to look up the report.</p>
+          {% elif result.virustotal.status == 'Not configured' %}
+            <p>Add a private <code>VIRUSTOTAL_API_KEY</code> in Render to enable existing-report lookups. The API key is never shown in the browser.</p>
+          {% else %}<p>Vendor reputation is unknown because the lookup did not complete. No clean verdict is inferred.</p>{% endif %}
+        </div>
+      {% endif %}
       {% if result.facts %}<div class="scan-detail-facts">{% for label, value in result.facts.items() %}<div><span>{{ label }}</span><strong>{{ value }}</strong></div>{% endfor %}</div>{% endif %}
-      {% if result.social_links is defined %}<div class="indicator-block"><h4>Social platform links found on this page</h4>{% if not result.social_links_checked %}<p>Not checked because the website response was not HTML.</p>{% elif result.social_links %}<ul>{% for profile in result.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found in the fetched page HTML. Other pages or script-loaded links were not checked.</p>{% endif %}{% if result.social_links_truncated %}<p class="scanner-privacy-note">More than 25 recognized links were found; the list is capped at 25.</p>{% endif %}{% if result.social_links_incomplete %}<p class="scanner-privacy-note">The HTML response exceeded the review size cap; social-link results may be incomplete.</p>{% endif %}<p class="scanner-privacy-note">These are links published on the page; account ownership is not verified.</p></div>{% endif %}
+      {% if result.social_links is defined %}<div class="indicator-block"><h4>Social media links published on this page</h4>{% if not result.social_links_checked %}<p>Not checked because the website response was not HTML.</p>{% elif result.social_links %}<ul>{% for profile in result.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found in this page's HTML. Other pages and script-loaded links were not checked.</p>{% endif %}{% if result.social_links_truncated %}<p class="scanner-privacy-note">More than 25 recognized links were found; the list is capped at 25.</p>{% endif %}{% if result.social_links_incomplete %}<p class="scanner-privacy-note">The HTML response exceeded the review size cap; social-link results may be incomplete.</p>{% endif %}<p class="scanner-privacy-note">These are page links; CyberShield does not verify account ownership.</p></div>{% endif %}
       <div class="indicator-block"><h4>Observed indicators</h4><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></div>
       {% if result.recommendations %}<div class="indicator-block"><h4>Suggested next steps</h4><ul>{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
-      {% if result.external_reputation_url %}<div class="indicator-block"><h4>Optional external reputation check</h4><p>Open the corresponding URL report on VirusTotal. CyberShield has not queried or verified that external verdict.</p><a class="primary-link" href="{{ result.external_reputation_url }}" target="_blank" rel="noopener noreferrer">Open VirusTotal URL report <span aria-hidden="true">↗</span></a></div>{% endif %}
       {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary. Create an account to save future reports.</p>{% endif %}
     </section>
   {% endif %}

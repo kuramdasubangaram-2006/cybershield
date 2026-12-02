@@ -131,17 +131,25 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
     ]))
     story.append(summary)
 
-    if scan["module"] == "URL Scanner" and details.get("external_reputation_url"):
-        story.append(Paragraph(
-            f'Optional external lookup: <link href="{escape(details["external_reputation_url"])}" color="#087d91">Open VirusTotal URL report</link>. CyberShield did not query or verify this external verdict.',
-            small_style,
-        ))
-    elif scan["module"] == "File Analyzer" and details.get("sha256"):
-        digest = escape(str(details["sha256"]))
-        story.append(Paragraph(
-            f'Optional external hash lookup: <link href="https://www.virustotal.com/gui/file/{digest}" color="#087d91">Open VirusTotal file report</link>. The file was not uploaded by CyberShield.',
-            small_style,
-        ))
+    vt_report = details.get("virustotal")
+    if isinstance(vt_report, dict):
+        if vt_report.get("status") == "Report found":
+            stats = vt_report.get("stats") or {}
+            total = sum(value for value in stats.values() if isinstance(value, int))
+            add_section("VirusTotal vendor analysis", [
+                f"Existing report: {stats.get('malicious', 0)} malicious / {total} total engine results; "
+                f"{stats.get('suspicious', 0)} suspicious; {stats.get('harmless', 0)} harmless.",
+                "These are provider detections, not CVSS; zero detections do not guarantee safety.",
+            ])
+            if vt_report.get("engines"):
+                add_section("Vendor results", [
+                    f"{item.get('name', 'Vendor')} — {item.get('category', 'unrated')}: {item.get('result', 'No result')}"
+                    for item in vt_report["engines"] if isinstance(item, dict)
+                ])
+        else:
+            add_section("VirusTotal vendor analysis", [
+                f"{vt_report.get('status', 'Unavailable')}. No vendor score is available; CyberShield did not infer a clean verdict or submit the URL/file."
+            ])
 
     if details.get("explanation"):
         add_section("Detailed explanation", [details["explanation"]])

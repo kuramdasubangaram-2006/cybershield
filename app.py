@@ -14,8 +14,9 @@ import re
 import secrets
 import shlex
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath
 
+import requests
 from dotenv import load_dotenv
 from flask import (
     Flask,
@@ -142,7 +143,7 @@ def dashboard_analytics(db, user_id=None):
             degrees = next_degrees
     risk_gradient = f"conic-gradient({', '.join(stops)})" if stops else ""
 
-    module_order = ("IP Detection", "URL Scanner", "File Analyzer", "Log Analysis", "Nessus Report")
+    module_order = ("URL Scanner", "File Analyzer", "Log Analysis", "Nessus Report")
     module_counts = {name: 0 for name in module_order}
     for row in module_rows:
         name = row["module"]
@@ -222,8 +223,7 @@ def dashboard_analytics(db, user_id=None):
 def persisted_analysis_details(result):
     """Keep derived findings only; never persist uploaded bytes or pasted log text."""
     allowed = {
-        "label", "explanation", "site_explanation", "redirect_chain", "social_links", "social_links_truncated", "social_links_checked", "social_links_incomplete", "indicators", "recommendations",
-        "external_reputation_url",
+        "label", "explanation", "site_explanation", "redirect_chain", "social_links", "social_links_truncated", "social_links_checked", "social_links_incomplete", "threat_intel", "virustotal", "indicators", "recommendations",
         "facts", "line_count", "counts", "event_categories", "log_events",
         "log_severity_counts", "cvss_severity_counts", "cvss_unscored_count",
         "nessus_report_name", "nessus_findings", "nessus_counts", "nessus_total_items",
@@ -232,19 +232,166 @@ def persisted_analysis_details(result):
     return {key: value for key, value in result.items() if key in allowed}
 
 
+def virustotal_lookup(kind, value, api_key):
+    """Read an existing VirusTotal hash/URL report; never upload a file or URL."""
+    result = {"source": "VirusTotal", "status": "Not configured", "stats": {}, "engines": []}
+    if not api_key:
+        return result
+    if kind == "files":
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", str(value)):
+            return {**result, "status": "Not checked"}
+        object_id = str(value).lower()
+    elif kind == "urls":
+        parsed = urlsplit(value if "://" in value else f"https://{value}")
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            return {**result, "status": "Not checked"}
+        submitted_url = urlunsplit((parsed.scheme.lower(), parsed.netloc, parsed.path or "/", parsed.query, ""))
+        object_id = base64.urlsafe_b64encode(submitted_url.encode("utf-8")).decode("ascii").rstrip("=")
+    else:
+        raise ValueError("Unsupported VirusTotal lookup type.")
+
+    try:
+        response = requests.get(
+            f"https://www.virustotal.com/api/v3/{kind}/{object_id}",
+            headers={"x-apikey": api_key},
+            timeout=(3, 8),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return {**result, "status": "Unavailable"}
+    if response.status_code == 404:
+        return {**result, "status": "No prior report"}
+    if response.status_code != 200:
+        return {**result, "status": "Unavailable", "http_status": response.status_code}
+    try:
+        attributes = response.json().get("data", {}).get("attributes", {})
+        stats = attributes.get("last_analysis_stats", {})
+        raw_results = attributes.get("last_analysis_results", {})
+    except (ValueError, AttributeError):
+        return {**result, "status": "Unavailable"}
+    if not isinstance(stats, dict) or not isinstance(raw_results, dict):
+        return {**result, "status": "Unavailable"}
+
+    engines = []
+    for key, item in raw_results.items():
+        if not isinstance(item, dict):
+            continue
+        engines.append({
+            "name": str(item.get("engine_name") or key)[:100],
+            "category": str(item.get("category") or "unrated").lower(),
+            "result": str(item.get("result") or "No result")[:240],
+            "version": str(item.get("engine_version") or "")[:40],
+            "update": str(item.get("engine_update") or "")[:40],
+        })
+    order = {"malicious": 0, "suspicious": 1, "harmless": 2, "undetected": 3, "timeout": 4, "failure": 5}
+    engines.sort(key=lambda item: (order.get(item["category"], 6), item["name"].casefold()))
+    clean_stats = {str(key): max(0, int(count)) for key, count in stats.items() if isinstance(count, int) and not isinstance(count, bool)}
+    return {
+        **result,
+        "status": "Report found",
+        "stats": clean_stats,
+        "engines": engines[:120],
+        "last_analysis_date": attributes.get("last_analysis_date"),
+        "meaningful_name": str(attributes.get("meaningful_name") or "")[:160],
+    }
+
+
+def virustotal_submit_url(value, api_key):
+    """Submit a URL only after the caller explicitly opts in on the form."""
+    parsed = urlsplit(value if "://" in value else f"https://{value}")
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return {"source": "VirusTotal", "status": "Not checked", "stats": {}, "engines": []}
+    submitted_url = urlunsplit((parsed.scheme.lower(), parsed.netloc, parsed.path or "/", parsed.query, ""))
+    try:
+        response = requests.post(
+            "https://www.virustotal.com/api/v3/urls",
+            headers={"x-apikey": api_key},
+            data={"url": submitted_url},
+            timeout=(3, 10),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return {"source": "VirusTotal", "status": "Unavailable", "stats": {}, "engines": []}
+    if response.status_code not in {200, 201, 202}:
+        return {"source": "VirusTotal", "status": "Unavailable", "http_status": response.status_code, "stats": {}, "engines": []}
+    try:
+        analysis_id = response.json().get("data", {}).get("id")
+    except (ValueError, AttributeError):
+        analysis_id = None
+    return {"source": "VirusTotal", "status": "Submitted", "analysis_id": str(analysis_id or "")[:200], "stats": {}, "engines": []}
+
+
+def virustotal_submit_file(filename, content, api_key):
+    """Upload a file only after explicit consent; VirusTotal may retain/share submissions."""
+    try:
+        response = requests.post(
+            "https://www.virustotal.com/api/v3/files",
+            headers={"x-apikey": api_key},
+            files={"file": (PurePath(filename).name or "uploaded-file", content)},
+            timeout=(3, 25),
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return {"source": "VirusTotal", "status": "Unavailable", "stats": {}, "engines": []}
+    if response.status_code not in {200, 201, 202}:
+        return {"source": "VirusTotal", "status": "Unavailable", "http_status": response.status_code, "stats": {}, "engines": []}
+    try:
+        analysis_id = response.json().get("data", {}).get("id")
+    except (ValueError, AttributeError):
+        analysis_id = None
+    return {"source": "VirusTotal", "status": "Submitted", "analysis_id": str(analysis_id or "")[:200], "stats": {}, "engines": []}
+
+
+def apply_url_threat_intel(result, threat_intel):
+    result["virustotal"] = threat_intel
+    if threat_intel["status"] == "Report found":
+        stats = threat_intel["stats"]
+        malicious = stats.get("malicious", 0)
+        suspicious = stats.get("suspicious", 0)
+        total = sum(stats.values())
+        result["facts"]["VirusTotal detections"] = f"{malicious} malicious / {total} engines; {suspicious} suspicious"
+        if malicious:
+            result["risk"] = "Critical" if malicious >= 10 else "High"
+            result["label"] = "VirusTotal reports malicious detections"
+            result["summary"] = f"VirusTotal reported {malicious} malicious and {suspicious} suspicious verdict(s) from {total} engines at its last analysis. This is provider data and may change; review the engine results below."
+            result["recommendations"].insert(0, "Do not open or share this URL. Block it where appropriate and verify the alert through your security process.")
+        elif suspicious:
+            result["risk"] = "Medium" if result["risk"] not in {"High", "Critical"} else result["risk"]
+            result["label"] = "VirusTotal reports suspicious detections"
+            result["summary"] = f"VirusTotal reported {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engines at its last analysis. This is not a definitive verdict."
+    elif threat_intel["status"] == "Submitted":
+        result["facts"]["VirusTotal reputation"] = "Submitted for provider analysis; detections are not ready yet."
+        result["indicators"].insert(0, "The URL was submitted to VirusTotal after the user selected the explicit opt-in. The vendor report may take time to complete.")
+        result["summary"] = "The URL was submitted to VirusTotal for analysis. Vendor counts are not available yet; run an existing-report lookup again after processing completes."
+    elif threat_intel["status"] == "No prior report":
+        result["facts"]["VirusTotal reputation"] = "No existing URL report returned for this lookup; this request did not submit it."
+    elif threat_intel["status"] == "Not configured":
+        result["facts"]["VirusTotal reputation"] = "Not checked — optional API key is not configured."
+    else:
+        result["facts"]["VirusTotal reputation"] = f"Lookup {threat_intel['status'].lower()}; external reputation is unknown."
+    result["facts"]["Threat-intelligence source"] = threat_intel["source"]
+
+
 def analyze_url_live(value):
     result = analyze_url(value)
-    url_id = base64.urlsafe_b64encode(value.strip().encode("utf-8")).decode("ascii").rstrip("=")
-    result["external_reputation_url"] = f"https://www.virustotal.com/gui/url/{url_id}"
-    result["facts"]["Threat reputation"] = "Not queried — no live threat-intelligence provider is connected."
-    result["facts"]["CVSS Base score"] = "Not applicable — this check does not identify CVE-based software vulnerabilities."
+    result["facts"]["CVSS Base score"] = "Not applicable — this check does not identify a CVE-based software vulnerability."
+    api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
+    if request.form.get("vt_submit_url") == "yes" and api_key:
+        threat_intel = virustotal_submit_url(value, api_key)
+    else:
+        threat_intel = virustotal_lookup("urls", value, api_key)
+    apply_url_threat_intel(result, threat_intel)
     try:
         site = inspect_public_site(value)
     except (OSError, ValueError, http.client.HTTPException):
         result["facts"]["Live website review"] = "Not completed"
-        result["indicators"].append("Live page details could not be gathered; the risk label uses local URL checks only.")
-        result["site_explanation"] = "The live request did not complete. No page content or reputation data was available for this review."
-        result["explanation"] = "CyberShield checked the URL structure locally and attempted a limited read-only request, but the website details could not be gathered. No threat-reputation source was checked."
+        result["indicators"].append("Public page details could not be gathered. The separate threat-list lookup status is shown below.")
+        result["site_explanation"] = "The limited read-only page request did not complete."
+        result["explanation"] = (
+            "CyberShield submitted this URL to VirusTotal after explicit opt-in, but could not finish the separate page review."
+            if threat_intel["status"] == "Submitted" else
+            "CyberShield checked URL structure and looked up an existing VirusTotal URL report when configured. It did not submit the URL. A missing report does not mean the URL is safe."
+        )
         result["recommendations"].append("Verify the website address independently before entering sensitive information.")
         return result
 
@@ -252,18 +399,63 @@ def analyze_url_live(value):
     result["indicators"].extend(site["indicators"])
     result["recommendations"].extend(site["recommendations"])
     result["site_explanation"] = site["explanation"]
-    result["explanation"] = "CyberShield checked URL structure and fetched limited public page metadata. It did not compare the URL with threat-intelligence reports, so the findings are not a safety verdict."
+    result["explanation"] = (
+        "CyberShield checked URL structure and public page details, and submitted the URL to VirusTotal after explicit opt-in. Vendor analysis may still be processing; social-account ownership is not verified."
+        if threat_intel["status"] == "Submitted" else
+        "CyberShield checked URL structure and a limited set of public page details, and looked up an existing VirusTotal report when configured. It did not submit the URL; a missing report is not a safety verdict, and social-account ownership is not verified."
+    )
     result["redirect_chain"] = site["redirect_chain"]
     result["social_links"] = site["social_links"]
     result["social_links_truncated"] = site["social_links_truncated"]
     result["social_links_checked"] = site["social_links_checked"]
     result["social_links_incomplete"] = site["social_links_incomplete"]
-    if site.get("password_form_over_http"):
+    if site.get("password_form_over_http") and threat_intel["status"] != "Submitted" and threat_intel.get("stats", {}).get("malicious", 0) == 0:
         result["risk"] = "High"
         result["label"] = "Password form served without HTTPS"
         result["summary"] = "The page includes a password field but its final destination is not using HTTPS."
         result["recommendations"].insert(0, "Do not enter a password on this page. Verify the correct HTTPS address independently.")
     return result
+
+
+def apply_file_virustotal_result(result, report):
+    result["virustotal"] = report
+    if report["status"] == "Submitted":
+        result["facts"]["VirusTotal reputation"] = "Submitted for provider analysis; detections are not ready yet."
+        result["summary"] += " The file was submitted to VirusTotal with explicit consent; vendor counts are not available yet."
+        result["analysis_scope"] = (
+            "Static local inspection plus an explicitly consented VirusTotal file submission. "
+            "The provider may retain or share submitted samples; vendor analysis can take time to complete."
+        )
+        return
+    if report["status"] != "Report found":
+        result["facts"]["VirusTotal reputation"] = (
+            "No existing hash report returned for this lookup; this request did not upload the file." if report["status"] == "No prior report" else
+            "Not checked — optional API key is not configured." if report["status"] == "Not configured" else
+            f"Lookup {report['status'].lower()}; external reputation is unknown."
+        )
+        return
+    stats = report["stats"]
+    malicious = stats.get("malicious", 0)
+    suspicious = stats.get("suspicious", 0)
+    total = sum(stats.values())
+    result["facts"]["VirusTotal detections"] = f"{malicious} malicious / {total} engines; {suspicious} suspicious"
+    result["analysis_scope"] = (
+        "Static local inspection plus an existing VirusTotal report looked up by SHA-256. "
+        "The file bytes were not uploaded or executed; vendor results reflect VirusTotal's last available analysis."
+    )
+    if malicious:
+        result["risk"] = "Critical" if malicious >= 10 else "High"
+        result["label"] = "VirusTotal reports malicious detections"
+        result["summary"] += f" VirusTotal's existing hash report shows {malicious} malicious and {suspicious} suspicious verdict(s) from {total} engines."
+        result["recommendations"].insert(0, "Do not open or run this file. Isolate it using your organization's approved process and review the provider verdicts.")
+    elif suspicious:
+        if result["risk"] not in {"High", "Critical"}:
+            result["risk"] = "Medium"
+        result["label"] = "VirusTotal reports suspicious detections"
+        result["summary"] += f" VirusTotal's existing hash report shows {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engines."
+    else:
+        result["facts"]["VirusTotal verdict"] = "No malicious or suspicious verdicts in the returned report; not a guarantee of safety."
+    result["explanation"] += " VirusTotal data is shown separately from CyberShield's local static checks; neither result alone guarantees safety."
 
 
 WINDOWS_AGENT_EVENT_RULES = {
@@ -546,6 +738,7 @@ def create_app():
         DATABASE_URL=os.getenv("DATABASE_URL", "").strip(),
         BREVO_API_KEY=os.getenv("BREVO_API_KEY", "").strip(),
         BREVO_SENDER_EMAIL=os.getenv("BREVO_SENDER_EMAIL", "").strip(),
+        VIRUSTOTAL_API_KEY=os.getenv("VIRUSTOTAL_API_KEY", "").strip(),
         GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
         GOOGLE_CLIENT_SECRET=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
         GOOGLE_REDIRECT_URI=os.getenv("GOOGLE_REDIRECT_URI", "").strip(),
@@ -1467,7 +1660,7 @@ def create_app():
         return run_scan_page(
             module="URL Scanner",
             page_title="URL Scanner",
-            description="Review URL structure and limited public website details.",
+            description="Check threat-list matches, public page details, and published social links.",
             analyzer=analyze_url_live,
         )
 
@@ -1497,6 +1690,12 @@ def create_app():
 
                     try:
                         result = analyze_file(secure_filename(uploaded.filename), content)
+                        api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
+                        if request.form.get("vt_submit_file") == "yes" and api_key:
+                            vt_report = virustotal_submit_file(secure_filename(uploaded.filename), content, api_key)
+                        else:
+                            vt_report = virustotal_lookup("files", result["sha256"], api_key)
+                        apply_file_virustotal_result(result, vt_report)
                     except ValueError as error:
                         flash(str(error), "error")
                     else:

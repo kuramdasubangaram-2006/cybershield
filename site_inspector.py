@@ -311,7 +311,6 @@ def inspect_public_site(value):
         "Response size checked": f"At most {MAX_HTML_BYTES // 1024} KB" + (" (truncated)" if page["truncated"] else ""),
         "HTTPS": "Yes" if page["url"].startswith("https://") else "No",
         "Page scope": "One fetched page; linked pages were not crawled.",
-        "Threat reputation": "Not queried — no threat-intelligence provider is connected.",
     }
     tls = page["certificate"]
     if tls:
@@ -383,6 +382,6 @@ def inspect_public_site(value):
             content_type.lower().startswith(("text/html", "application/xhtml+xml"))
             and parser.password_fields and not page["url"].startswith("https://")
         ) if content_type.lower().startswith(("text/html", "application/xhtml+xml")) else False,
-        "explanation": "CyberShield made limited read-only HTTP requests and parsed only a small HTML response. It did not run JavaScript, submit forms, download linked files, crawl other pages, or query threat-intelligence sources.",
+        "explanation": "The page inspector made limited read-only HTTP requests and parsed only a small HTML response. It did not run JavaScript, submit forms, download linked files, or crawl other pages.",
         "recommendations": ["Verify the domain through a trusted channel before entering sensitive information. Treat these public-page details as context, not a safety verdict."],
     }

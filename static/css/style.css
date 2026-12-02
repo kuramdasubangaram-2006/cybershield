@@ -1983,3 +1983,35 @@ body.login-page.auth-screen .login-card .form-control:hover {
 }
 .agent-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:18px 0}.agent-chart-card{min-width:0;padding:18px;border:1px solid rgba(137,190,226,.28);border-radius:16px;background:rgba(8,23,43,.78)}.agent-chart-card h4{margin:0;color:#82dcff;font-size:1rem}.agent-chart-card>p{margin:6px 0 16px;color:#c1d1e2;font-size:.88rem}.agent-donut-row{display:flex;align-items:center;justify-content:center;gap:24px;min-height:180px}.agent-donut{width:150px;height:150px;flex:none;border-radius:50%;display:grid;place-items:center;position:relative;color:#f4f8ff;font-size:1.5rem;font-weight:800}.agent-donut:after{content:"";position:absolute;inset:22px;border-radius:50%;background:#0b1b30;border:1px solid rgba(143,196,231,.22)}.agent-donut span{z-index:1}.agent-chart-legend{list-style:none;padding:0;margin:0;min-width:145px}.agent-chart-legend li{display:grid;grid-template-columns:10px 1fr auto;align-items:center;gap:8px;padding:5px 0;color:#d6e4f2;font-size:.85rem}.agent-chart-legend i{width:9px;height:9px;border-radius:50%}.agent-chart-legend strong{color:#fff}.agent-volume-chart{min-height:180px;padding:8px 8px 0}.agent-volume-bars{height:135px;display:flex;align-items:end;gap:10px;border-bottom:1px solid rgba(143,196,231,.3);background:repeating-linear-gradient(to bottom,transparent 0,transparent 32px,rgba(143,196,231,.09) 33px)}.agent-volume-slot{height:100%;flex:1;display:flex;align-items:end;justify-content:center;position:relative}.agent-volume-slot span{width:min(30px,70%);min-height:3px;border-radius:6px 6px 0 0;background:linear-gradient(180deg,#54e0ed,#477bff 70%,#7858ff);box-shadow:0 0 15px rgba(59,171,255,.32)}.agent-volume-slot small{position:absolute;bottom:-20px;color:#8fa9c4;font-size:.7rem}.agent-volume-axis{display:flex;justify-content:space-between;margin-top:24px;color:#99aec5;font-size:.75rem}.agent-chart-note{display:block;margin-top:10px;color:#91a9c2}.agent-cvss-card{grid-column:1/-1}.agent-cvss-empty{display:flex;flex-direction:column;gap:5px;padding:15px;border-radius:10px;border:1px dashed rgba(143,196,231,.3);background:rgba(18,38,63,.58);color:#dce8f5}.agent-cvss-empty strong{color:#f3f8ff}.agent-cvss-empty span{color:#b6c8db;font-size:.88rem}.agent-cvss-card>a{display:inline-block;margin-top:12px;color:#73dcff;text-decoration:none;font-weight:700}.agent-cvss-card>a:hover{text-decoration:underline}@media(max-width:760px){.agent-chart-grid{grid-template-columns:1fr}.agent-cvss-card{grid-column:auto}.agent-donut-row{gap:14px}.agent-donut{width:125px;height:125px}.agent-chart-legend{min-width:125px}}
 .agent-cvss-bands{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}.agent-cvss-bands>div{display:grid;gap:8px;color:#d6e4f2;font-size:.8rem}.agent-cvss-bands i{height:8px;border-radius:8px;background:linear-gradient(90deg,rgba(141,166,194,.24),rgba(141,166,194,.08));border:1px solid rgba(141,166,194,.2)}.agent-cvss-bands strong{color:#fff;font-size:.95rem}@media(max-width:760px){.agent-cvss-bands{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* In-page antivirus provider results; counts are provider data, not a probability score. */
+.vt-report-panel { margin-top: 15px; }
+.vt-score-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
+.vt-score { display: grid; gap: 4px; padding: 11px; border: 1px solid rgba(109,147,207,.22); border-radius: 9px; background: rgba(9,22,48,.62); }
+.vt-score span { color: #c2d3e9; font-size: .74rem; }
+.vt-score strong { color: #f5f9ff; font-size: 1.3rem; }
+.vt-score.malicious { border-color: rgba(255,91,116,.42); }
+.vt-score.malicious strong { color: #ff9baa; }
+.vt-score.suspicious { border-color: rgba(255,184,77,.38); }
+.vt-score.suspicious strong { color: #ffd17d; }
+.vt-score.harmless strong { color: #83ecc7; }
+.vt-score.undetected strong { color: #9bdcff; }
+.vt-vendor-list { margin-top: 10px; }
+.vt-vendor-list > summary { color: #83dcff; cursor: pointer; font-weight: 700; }
+.vt-chart-row { display: flex; align-items: center; gap: 16px; margin: 12px 0; }
+.vt-chart-row > p { max-width: 320px; margin: 0; color: #c2d3e9; font-size: .78rem; }
+.vt-donut { display: grid; width: 132px; height: 132px; flex: none; place-items: center; border-radius: 50%; background: conic-gradient(#ff647d 0 var(--vt-mal), #ffbd56 var(--vt-mal) var(--vt-susp), #35d6a4 var(--vt-susp) var(--vt-clean), #4eb2ff var(--vt-clean) 100%); box-shadow: 0 0 22px rgba(65,174,255,.14); }
+.vt-donut > span { display: grid; width: 86px; height: 86px; align-content: center; justify-items: center; border: 1px solid rgba(143,196,231,.2); border-radius: 50%; background: #0b1b30; color: #f4f8ff; font-size: 1.1rem; font-weight: 800; }
+.vt-donut small { color: #a9c4e6; font-size: .64rem; font-weight: 600; }
+.vt-vendor-list .table-responsive { max-height: 420px; margin-top: 9px; overflow: auto; }
+.vt-vendor-list table { color: #e6efff; font-size: .78rem; }
+.vt-vendor-list th { position: sticky; top: 0; background: #0c1a31; color: #a8eaff; }
+.vt-vendor-list td { overflow-wrap: anywhere; }
+.vt-category { display: inline-block; padding: 3px 7px; border: 1px solid rgba(155,184,217,.2); border-radius: 999px; background: rgba(118,140,174,.12); color: #d8e5f4; font-size: .7rem; font-weight: 700; }
+.vt-category-malicious { border-color: rgba(255,91,116,.42); background: rgba(255,75,103,.15); color: #ffafbd; }
+.vt-category-suspicious { border-color: rgba(255,184,77,.38); background: rgba(255,184,77,.13); color: #ffda9c; }
+.vt-category-harmless { border-color: rgba(57,217,172,.32); background: rgba(20,113,88,.16); color: #9bf3d7; }
+.vt-category-undetected { border-color: rgba(85,184,255,.34); background: rgba(85,184,255,.13); color: #a9dcff; }
+.vt-consent { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(255,184,77,.26); border-radius: 8px; background: rgba(124,77,31,.1); color: #d9e6f5; font-size: .77rem; line-height: 1.5; }
+.vt-consent input { flex: none; margin-top: 3px; accent-color: #4fb9ff; }
+@media (max-width: 640px) { .vt-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vt-chart-row { align-items: flex-start; flex-direction: column; } }
