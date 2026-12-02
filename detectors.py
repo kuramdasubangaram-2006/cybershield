@@ -973,7 +973,7 @@ def analyze_logs(value):
             cvss_vector = str(structured_vector) if structured_vector and str(structured_vector).startswith("CVSS:") else None
         else:
             cvss_vector = cvss_vector_match.group(0).rstrip(".,;)")
-        if (reported_score or cvss_vector) and not any(
+        if (cvss_score_value or cvss_vector) and not any(
             name in {"Vulnerability finding reported", "CVE reference", "CVSS reference"}
             for name in event_names
         ):
