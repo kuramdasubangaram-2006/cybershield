@@ -727,15 +727,15 @@ def analyze_logs(value):
     """Review common log patterns and extract only recognized structured fields."""
     if not value or not value.strip():
         raise ValueError("Paste log lines to analyze.")
-    if len(value) > 20000:
-        raise ValueError("Log text must be 20,000 characters or fewer.")
+    if len(value) > 40000:
+        raise ValueError("Log text must be 40,000 characters or fewer.")
 
     numbered_lines = [(line_number, line) for line_number, line in enumerate(value.splitlines(), start=1) if line.strip()]
     lines = [line for _, line in numbered_lines]
     if not lines:
         raise ValueError("Paste at least one non-empty log line.")
-    if len(lines) > 1000:
-        raise ValueError("Paste no more than 1,000 log lines at a time.")
+    if len(lines) > 2000:
+        raise ValueError("Paste no more than 2,000 log lines at a time.")
 
     patterns = {
         "authentication_failures": re.compile(
@@ -1208,8 +1208,8 @@ def analyze_nessus_report(content):
     """Parse a bounded Nessus v2 export without treating it as a live rescan."""
     if not isinstance(content, (bytes, bytearray)) or not content:
         raise ValueError("Choose a non-empty Nessus .nessus report.")
-    if len(content) > 5 * 1024 * 1024:
-        raise ValueError("Nessus report is too large. Maximum size is 5 MB.")
+    if len(content) > 10 * 1024 * 1024:
+        raise ValueError("Nessus report is too large. Maximum size is 10 MB.")
 
     try:
         if content.startswith((b"\xff\xfe", b"\xfe\xff")):

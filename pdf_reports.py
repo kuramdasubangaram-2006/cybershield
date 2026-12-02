@@ -34,7 +34,10 @@ def _severity_summary_chart(events):
         )
     order = ["CRITICAL", "HIGH", "MEDIUM", "WARNING", "ERROR", "NOTICE", "INFO", "LOW", "INFORMATIONAL", "UNCLASSIFIED", "NONE", "DEBUG", "NOT SPECIFIED"]
     rows = sorted(labels.items(), key=lambda item: (order.index(item[0]) if item[0] in order else len(order), item[0]))
-    rows = [(label, count) for label, count in rows if count > 0]
+    chart_rows = [(label, count) for label, count in rows if count > 0]
+    standard_rows = [(label, labels.get(label, 0)) for label in ("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")]
+    other_rows = [(label, count) for label, count in rows if label not in {"INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"} and count > 0]
+    legend_rows = standard_rows + other_rows
     width = 174 * mm
     height = 62 * mm
     drawing = Drawing(width, height)
@@ -53,23 +56,23 @@ def _severity_summary_chart(events):
         "DEBUG": colors.HexColor("#718397"),
         "NOT SPECIFIED": colors.HexColor("#718397"),
     }
-    if not rows:
+    if chart_rows:
+        pie = Pie()
+        pie.x = 2 * mm
+        pie.y = 1 * mm
+        pie.width = 56 * mm
+        pie.height = 56 * mm
+        pie.data = [count for _, count in chart_rows]
+        pie.labels = [""] * len(chart_rows)
+        pie.sideLabels = False
+        pie.slices.strokeWidth = 0.5
+        pie.slices.strokeColor = colors.white
+        for index, (label, _) in enumerate(chart_rows):
+            pie.slices[index].fillColor = palette.get(label, colors.HexColor("#247aa5"))
+        drawing.add(pie)
+    else:
         drawing.add(String(0, height / 2, "No recognized severity labels in the supplied records.", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#263746")))
-        return drawing
-    pie = Pie()
-    pie.x = 2 * mm
-    pie.y = 1 * mm
-    pie.width = 56 * mm
-    pie.height = 56 * mm
-    pie.data = [count for _, count in rows]
-    pie.labels = [""] * len(rows)
-    pie.sideLabels = False
-    pie.slices.strokeWidth = 0.5
-    pie.slices.strokeColor = colors.white
-    for index, (label, _) in enumerate(rows):
-        pie.slices[index].fillColor = palette.get(label, colors.HexColor("#247aa5"))
-    drawing.add(pie)
-    for index, (label, count) in enumerate(rows):
+    for index, (label, count) in enumerate(legend_rows):
         y = height - (index + 1) * 8 * mm
         drawing.add(Rect(68 * mm, y, 3 * mm, 3 * mm, fillColor=palette.get(label, colors.HexColor("#247aa5")), strokeColor=None))
         drawing.add(String(74 * mm, y, f"{_pdf_text(label.title())}: {count}", fontName="Helvetica", fontSize=8, fillColor=colors.HexColor("#263746")))
@@ -356,7 +359,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             story.append(KeepTogether([
                 Paragraph("Log severity distribution", heading_style),
                 _severity_summary_chart(details["log_severity_counts"]),
-                paragraph("Counts use the severity labels present in each log line. Unclassified means no recognized severity label was provided.", small_style),
+                paragraph("Counts use severity labels present in each log line. Warning and other non-standard labels remain Unclassified; they are not converted into CVSS levels.", small_style),
             ]))
         log_section_heading = Paragraph("Parsed log events and network details", heading_style)
         for event_index, event in enumerate(events):

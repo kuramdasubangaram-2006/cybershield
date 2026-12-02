@@ -874,7 +874,7 @@ def create_app():
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
         PERMANENT_SESSION_LIFETIME=timedelta(days=14),
-        MAX_CONTENT_LENGTH=6 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=12 * 1024 * 1024,
     )
     app.teardown_appcontext(close_db)
     init_db(app)
@@ -1873,11 +1873,11 @@ def create_app():
 
                 suffix = Path(uploaded.filename).suffix.lower()
                 if suffix == ".nessus":
-                    nessus_content = uploaded.stream.read(5 * 1024 * 1024 + 1)
-                    if len(nessus_content) > 5 * 1024 * 1024:
+                    nessus_content = uploaded.stream.read(10 * 1024 * 1024 + 1)
+                    if len(nessus_content) > 10 * 1024 * 1024:
                         input_valid = False
                         nessus_content = None
-                        flash("Nessus report is too large. Maximum size is 5 MB.", "error")
+                        flash("Nessus report is too large. Maximum size is 10 MB.", "error")
                     elif not nessus_content.strip():
                         input_valid = False
                         nessus_content = None
@@ -1886,10 +1886,10 @@ def create_app():
                     input_valid = False
                     flash("Choose a .nessus, .log, .txt, .json, .jsonl, or .csv file.", "error")
                 else:
-                    raw_log = uploaded.stream.read(80001)
-                    if len(raw_log) > 80000:
+                    raw_log = uploaded.stream.read(160001)
+                    if len(raw_log) > 160000:
                         input_valid = False
-                        flash("Log file is too large. Maximum size is 20,000 text characters.", "error")
+                        flash("Log file is too large. Maximum size is 40,000 text characters.", "error")
                     else:
                         try:
                             submitted_text = raw_log.decode("utf-8-sig")
@@ -2417,7 +2417,7 @@ def create_app():
 
     @app.errorhandler(413)
     def request_too_large(_error):
-        return render_template("error.html", code=413, message="The upload is too large. Choose a file no larger than 5 MB."), 413
+        return render_template("error.html", code=413, message="The upload is too large. Choose a Nessus file no larger than 10 MB."), 413
 
     return app
 

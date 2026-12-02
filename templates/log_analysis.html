@@ -6,7 +6,7 @@
   </section>
 
   <section class="content-panel scanner-panel">
-    <div class="panel-heading"><div><h3>Upload a log or Nessus report, or paste log lines</h3><p>Text logs: up to 1,000 lines or 20,000 characters. Nessus XML: up to 5 MB.</p></div></div>
+    <div class="panel-heading"><div><h3>Upload a log or Nessus report, or paste log lines</h3><p>Text logs: up to 2,000 lines or 40,000 characters. Nessus XML: up to 10 MB.</p></div></div>
     {% if current_user is none and guest_scans_remaining == 0 %}
       <div class="guest-limit-notice"><strong>Your 4 free scans are used.</strong><p>Sign in or create an account to continue scanning and save your reports.</p><a class="sign-in-button" href="{{ url_for('register') }}">Create account</a> <a class="text-link" href="{{ url_for('login') }}">Sign in</a></div>
     {% else %}<form class="log-form" method="post" enctype="multipart/form-data">
@@ -15,7 +15,7 @@
       <input class="form-control" id="log_file" name="log_file" type="file" accept=".nessus,.log,.txt,.json,.jsonl,.csv,text/plain,application/json,text/csv,application/xml,text/xml">
       <p class="form-help">The uploaded file is read for this analysis only and is not saved. {% if current_user %}Derived findings are stored with your account.{% else %}Guest results are temporary.{% endif %}</p>
       <label class="form-label mt-3" for="log_text">Or paste log text</label>
-      <textarea class="form-control log-textarea" id="log_text" name="log_text" rows="9" maxlength="20000" placeholder="Paste log lines here…">{{ submitted_text }}</textarea>
+      <textarea class="form-control log-textarea" id="log_text" name="log_text" rows="9" maxlength="40000" placeholder="Paste log lines here…">{{ submitted_text }}</textarea>
       <button class="btn sign-in-button log-submit-button" type="submit">Analyze logs <span aria-hidden="true">→</span></button>
     </form>{% endif %}
     {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
@@ -36,8 +36,8 @@
         {% for severity, count in result.log_severity_counts.items() %}{% set chart.total = chart.total + count %}{% endfor %}
         {% if chart.total > 0 %}
           <div class="indicator-block log-summary-chart-row">
-            <div><h4>Log severity</h4><p>Severity labels found in the supplied lines. Unclassified means no recognized label was present.</p>
-              <ul class="severity-legend">{% for severity, count in result.log_severity_counts.items() if count %}<li><span class="severity-swatch severity-swatch-{{ severity|lower }}"></span>{{ severity }} <strong>{{ count }}</strong></li>{% endfor %}</ul>
+            <div><h4>Log severity</h4><p>Counts use severity labels present in the log. Labels such as “Warning” stay Unclassified; they are not guessed as CVSS levels.</p>
+              <ul class="severity-legend">{% for severity, count in result.log_severity_counts.items() if severity != 'Unclassified' or count %}<li><span class="severity-swatch severity-swatch-{{ severity|lower }}"></span>{{ severity }} <strong>{{ count }}</strong></li>{% endfor %}</ul>
             </div>
             <div class="severity-donut" role="img" aria-label="Severity distribution across {{ chart.total }} log records" style="background: conic-gradient({% for severity, count in result.log_severity_counts.items() if count %}{% set end = chart.start + (count * 100 / chart.total) %}var(--severity-{{ severity|lower }}) {{ chart.start|round(2) }}% {{ end|round(2) }}%{% if not loop.last %}, {% endif %}{% set chart.start = end %}{% endfor %})"><span>{{ chart.total }}<small>records</small></span></div>
           </div>
