@@ -1827,9 +1827,17 @@ body.login-page.auth-screen .login-card .form-control:hover {
 }
 .dashboard-page .dashboard-content.scan-detail-page .log-events-table,
 .dashboard-page .dashboard-content .report-result .log-events-table {
-  min-width: 1040px;
   table-layout: fixed;
 }
+.dashboard-page .dashboard-content.scan-detail-page .log-events-table { min-width: 1240px; }
+.dashboard-page .dashboard-content .report-result .log-events-table { min-width: 1320px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis { min-width: 1320px; }
+.dashboard-page .dashboard-content.scan-detail-page .table-responsive,
+.dashboard-page .dashboard-content .report-result .table-responsive { overflow-x: auto; scrollbar-color: rgba(99, 198, 255, .7) rgba(9, 24, 46, .7); scrollbar-width: thin; }
+.dashboard-page .dashboard-content.scan-detail-page .table-responsive::-webkit-scrollbar,
+.dashboard-page .dashboard-content .report-result .table-responsive::-webkit-scrollbar { height: 9px; }
+.dashboard-page .dashboard-content.scan-detail-page .table-responsive::-webkit-scrollbar-thumb,
+.dashboard-page .dashboard-content .report-result .table-responsive::-webkit-scrollbar-thumb { border-radius: 8px; background: rgba(99, 198, 255, .7); }
 .dashboard-page .dashboard-content .report-result .log-events-table {
   --bs-table-color: #e3edfc;
   --bs-table-bg: rgba(5, 14, 30, .34);
@@ -1854,15 +1862,16 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(2),
 .dashboard-page .dashboard-content .report-result .log-events-table th:nth-child(2) { width: 170px; }
 .dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(3),
-.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(4),
-.dashboard-page .dashboard-content .report-result .log-events-table th:nth-child(3),
-.dashboard-page .dashboard-content .report-result .log-events-table th:nth-child(4) { width: 145px; }
-.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(5),
-.dashboard-page .dashboard-content .report-result .log-events-table th:nth-child(5) { width: 78px; }
-.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(6),
-.dashboard-page .dashboard-content .report-result .log-events-table th:nth-child(6) { width: 120px; }
-.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(7),
-.dashboard-page .dashboard-content .report-result .log-events-table th:nth-child(7) { width: 290px; }
+.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(4) { width: 165px; }
+.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(5) { width: 92px; }
+.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(6) { width: 150px; }
+.dashboard-page .dashboard-content.scan-detail-page .log-events-table th:nth-child(7) { width: 320px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis th:nth-child(3) { width: 100px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis th:nth-child(4) { width: 160px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis th:nth-child(5) { width: 170px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis th:nth-child(6) { width: 92px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis th:nth-child(7) { width: 150px; }
+.dashboard-page .dashboard-content .report-result .log-events-table--analysis th:nth-child(8) { width: 320px; }
 .dashboard-page .dashboard-content.scan-detail-page .log-events-table td,
 .dashboard-page .dashboard-content .report-result .log-events-table td { overflow-wrap: anywhere; white-space: normal; }
 .dashboard-page .dashboard-content.scan-detail-page .log-events-table summary,

@@ -102,6 +102,7 @@
       {% endif %}
       {% if details.recommendations %}<div class="indicator-block mitigation-guidance"><h4>Mitigation</h4><ul class="detail-list">{% for item in details.recommendations %}<li>{{ item }}</li>{% endfor %}</ul><div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div></div>{% endif %}
       <details class="report-more"><summary>View parsed records ({{ details.log_events|length }})</summary>
+        <p>Fields below are extracted from the supplied text; absent values remain unassigned. Scroll horizontally for all columns.</p>
         <div class="table-responsive"><table class="table table-sm align-middle log-events-table">
           <thead><tr><th>Line / time</th><th>Event / level</th><th>Source IP : port</th><th>Destination IP : port</th><th>Protocol</th><th>CVE IDs</th><th>CVSS details</th></tr></thead>
           <tbody>{% for event in details.log_events %}
