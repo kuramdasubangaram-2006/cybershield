@@ -36,7 +36,7 @@
       <p class="result-summary">{{ result.explanation|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
       {% if not result.virustotal or result.virustotal.status not in ('Report found', 'Submitted') %}<p class="scanner-privacy-note">CyberShield's local checks are not an antivirus scan. {% if result.external_scan %}Vendor results are unavailable or still processing; no clean verdict is inferred.{% else %}External vendor scanning was not selected, so the file was not sent to that service.{% endif %}</p>{% endif %}
       {% if result.analysis_scope %}<p class="scanner-privacy-note">{{ result.analysis_scope|replace('VirusTotal', 'CyberShield multi-engine') }}</p>{% endif %}
-      <div class="scan-detail-facts">{% for label, value in result.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{{ value|replace('VirusTotal', 'CyberShield multi-engine') }}</strong></div>{% endfor %}<div class="hash-fact"><span>SHA-256</span><code>{{ result.sha256 }}</code></div></div>
+      <div class="scan-detail-facts">{% for label, value in result.facts.items() %}{% if label not in ('Antivirus / file reputation', 'Relationship metadata read', 'Archive review', 'Archive review cap', 'Format-specific review', 'Printable strings') %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{{ value|replace('VirusTotal', 'CyberShield multi-engine') }}</strong></div>{% endif %}{% endfor %}<div class="hash-fact"><span>SHA-256</span><code>{{ result.sha256 }}</code></div></div>
       {% if result.virustotal %}
         <div class="indicator-block vt-report-panel">
           <h4>CyberShield multi-engine analysis</h4>

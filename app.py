@@ -1948,7 +1948,12 @@ def create_app():
             if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
                 details["facts"] = {
                     key: value for key, value in details["facts"].items()
-                    if key not in {"CVSS Base score", "Byte entropy", "Static pattern groups matched"}
+                    if key not in {
+                        "CVSS Base score", "Byte entropy", "Static pattern groups matched",
+                        "Antivirus / file reputation", "Relationship metadata read",
+                        "Archive review", "Archive review cap", "Format-specific review",
+                        "Printable strings",
+                    }
                     and not key.startswith("PE ")
                 }
             details = ensure_saved_log_summaries(details)
@@ -2048,6 +2053,17 @@ def create_app():
         if not isinstance(details, dict):
             details = {}
         details = ensure_saved_log_summaries(details)
+        if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
+            details["facts"] = {
+                key: value for key, value in details["facts"].items()
+                if key not in {
+                    "CVSS Base score", "Byte entropy", "Static pattern groups matched",
+                    "Antivirus / file reputation", "Relationship metadata read",
+                    "Archive review", "Archive review cap", "Format-specific review",
+                    "Printable strings",
+                }
+                and not key.startswith("PE ")
+            }
         if viewer["role"] == "admin":
             record_admin_activity("Downloaded scan PDF", f"Scan #{scan_id}", f"Account: {scan['email']}")
         report = build_scan_pdf(scan, details, risk_level(scan["risk"]), ist_datetime(scan["created_at"]))
