@@ -739,11 +739,11 @@ def analyze_logs(value):
 
     patterns = {
         "authentication_failures": re.compile(
-            r"\bfailed(?:[\s_-]+)password\b|\bauthentication(?:[\s_-]+)(?:failure|failed)\b|\binvalid(?:[\s_-]+)user\b|\blogin(?:[\s_-]+)failed\b|\bfailed(?:[\s_-]+)login\b",
+            r"\bfailed(?:[\s_-]+)password\b|\bauthentication(?:[\s_-]+)(?:failure|failed)\b|\binvalid(?:[\s_-]+)user\b|\blogin(?:[\s_-]+)failed\b|\bfailed(?:[\s_-]+)login\b|\bsign[\s_-]*in[\s_-]*(?:failure|failed|unsuccessful)\b|\b(?:account failed to log on|logon failure|failed to log on)\b|\b(?:event[\s_.]*id|eventid|winlog\.event_id)\s*[=:]\s*['\"]?4625\b",
             re.IGNORECASE,
         ),
         "successful_logins": re.compile(
-            r"accepted password|accepted publickey|login successful|user authenticated|session opened for user|\blogged in\b|\bsuccessful login\b|\blogin succeeded\b",
+            r"accepted password|accepted publickey|login successful|user authenticated|session opened for user|\blogged in\b|\bsuccessful login\b|\blogin succeeded\b|\bsign[\s_-]*in[\s_-]*(?:succeeded|successful)\b|\baccount successfully logged on\b|\b(?:event[\s_.]*id|eventid|winlog\.event_id)\s*[=:]\s*['\"]?4624\b",
             re.IGNORECASE,
         ),
         "privileged_events": re.compile(r"\bsudo\b|privilege escalation|\brunas\b", re.IGNORECASE),
@@ -757,7 +757,7 @@ def analyze_logs(value):
     # line may match more than one group); they are not vendor verdicts.
     event_patterns = {
         "malware_or_endpoint_alerts": re.compile(r"\b(?:malware|ransomware|trojan|virus|quarantin(?:e|ed)|endpoint detection|antivirus detection|threat detected)\b", re.IGNORECASE),
-        "network_or_firewall_blocks": re.compile(r"\b(?:firewall|blocked|denied|connection refused|port scan|scan detected|ids alert|ips alert)\b", re.IGNORECASE),
+        "network_or_firewall_blocks": re.compile(r"\b(?:firewall(?:\s+(?:blocked|denied|drop|reject))?|(?:connection|traffic|packet|port|network)\s+(?:was\s+)?(?:blocked|denied|dropped|rejected)|blocked by (?:a )?(?:firewall|policy)|port scan|scan detected|ids alert|ips alert)\b", re.IGNORECASE),
         "web_or_application_attacks": re.compile(r"\b(?:sql injection|sqli|cross.site scripting|\bxss\b|path traversal|directory traversal|command injection|request smuggling|web attack)\b", re.IGNORECASE),
         "suspicious_process_or_script": re.compile(r"\b(?:powershell|encodedcommand|base64|wscript|cscript|rundll32|regsvr32|scheduled task|cron job|process injection)\b", re.IGNORECASE),
         "data_or_policy_events": re.compile(r"\b(?:data exfiltration|large upload|mass download|sensitive data|dlp|policy violation|unauthorized access|permission denied)\b", re.IGNORECASE),
@@ -794,7 +794,7 @@ def analyze_logs(value):
     log_severity_counts = {label: 0 for label in ("Info", "Low", "Medium", "High", "Critical", "Unclassified")}
     cvss_severity_counts = {label: 0 for label in ("None", "Low", "Medium", "High", "Critical")}
     log_severity_aliases = {
-        "INFO": "Info", "INFORMATIONAL": "Info",
+        "INFO": "Info", "INFORMATIONAL": "Info", "NOTICE": "Info",
         "LOW": "Low", "MEDIUM": "Medium", "MODERATE": "Medium",
         "HIGH": "High", "CRITICAL": "Critical", "CRIT": "Critical",
         "ALERT": "Critical", "EMERGENCY": "Critical", "FATAL": "Critical",
@@ -933,7 +933,7 @@ def analyze_logs(value):
         if patterns["privileged_events"].search(line): event_names.append("Privileged command")
         if patterns["account_changes"].search(line): event_names.append("Account change")
         event_names.extend(name.replace("_", " ").title() for name in matched_categories)
-        if cves and not event_names:
+        if cves:
             reported_finding = re.search(
                 r"(?i)\b(?:scanner\s+findings?|vulnerability\s+findings?|findings?\s+(?:for|of|on)|"
                 r"vulnerabilit(?:y|ies)\s+(?:found|detected|reported)|"
@@ -973,6 +973,12 @@ def analyze_logs(value):
             cvss_vector = str(structured_vector) if structured_vector and str(structured_vector).startswith("CVSS:") else None
         else:
             cvss_vector = cvss_vector_match.group(0).rstrip(".,;)")
+        if (reported_score or cvss_vector) and not any(
+            name in {"Vulnerability finding reported", "CVE reference", "CVSS reference"}
+            for name in event_names
+        ):
+            prior_event_name = event_name if event_name != "No configured pattern match" else None
+            event_name = f"{prior_event_name}, CVSS reference" if prior_event_name else "CVSS reference"
         computed_cvss31 = calculate_cvss31_base_score(cvss_vector) if cvss_vector else None
         reported_score = cvss_score_value
         reported_score_value = float(reported_score) if reported_score is not None else None
@@ -1012,11 +1018,17 @@ def analyze_logs(value):
                 "protocol": (protocol_match.group(1).upper() if protocol_match else str(protocol_value).upper() if protocol_value else "Not present"),
             "cves": cves,
             "cvss_as_reported": reported_score or "Not present",
-            "cvss_reported_severity": cvss_severity(reported_score_value),
+            "cvss_reported_severity": "Not independently classified",
             "cvss_vector_as_reported": cvss_vector or "Not present",
             "cvss_base_calculated": f"{computed_cvss31:.1f}" if computed_cvss31 is not None else "Not calculated",
             "cvss_severity": calculated_cvss_severity or "Not assigned",
             "cvss_note": cvss_note,
+            "matched_rule": bool(
+                failure_pattern.search(line) or success_pattern.search(line)
+                or patterns["privileged_events"].search(line)
+                or patterns["account_changes"].search(line)
+                or matched_categories or cves or reported_score or cvss_vector
+            ),
             "fields": parsed_fields,
             "line_excerpt": _sanitize_log_line(line),
         })
@@ -1065,6 +1077,11 @@ def analyze_logs(value):
         event for event in reported_vulnerability_events
         if event["cvss_base_calculated"] != "Not calculated"
         and float(event["cvss_base_calculated"]) >= 7.0
+    ]
+    cvss_reference_events = [
+        event for event in log_events
+        if event["cvss_as_reported"] != "Not present"
+        or event["cvss_vector_as_reported"] != "Not present"
     ]
 
     indicators = []
@@ -1115,6 +1132,7 @@ def analyze_logs(value):
     needs_review = bool(
         failed or counts["privileged_events"] or counts["account_changes"]
         or any(event_categories.values()) or reported_vulnerability_events
+        or cvss_reference_events
     )
     if not indicators:
         indicators.append("No configured keyword patterns matched; this does not prove the log is clean.")
@@ -1124,12 +1142,26 @@ def analyze_logs(value):
     # the locally correlated authentication patterns, and describe them as
     # suspicious rather than confirmed compromise.
     high_risk = bool(burst_failure_sources or failures_then_success or high_cvss_vulnerability_events)
+    category_recommendations = []
+    if event_categories["malware_or_endpoint_alerts"]:
+        category_recommendations.append("Verify the endpoint alert, file hash, and process evidence in your security tool. If confirmed, isolate the affected device and follow your approved cleanup process.")
+    if event_categories["network_or_firewall_blocks"]:
+        category_recommendations.append("Check the original firewall or IDS event, source, destination, port, and rule. Block or change access only after confirming the activity is unauthorized and the impact is understood.")
+    if event_categories["web_or_application_attacks"]:
+        category_recommendations.append("Review the matching request in proxy, WAF, and application logs; confirm the affected endpoint, then patch the application or tune the WAF rule as appropriate.")
+    if event_categories["suspicious_process_or_script"]:
+        category_recommendations.append("Verify the process path, signer, parent process, and command line in endpoint telemetry. Treat common tools such as PowerShell as context only; contain the device only if the activity is unauthorized.")
+    if event_categories["data_or_policy_events"]:
+        category_recommendations.append("Check the related audit and data-transfer records with the data owner. Preserve evidence and revoke access only if an unauthorized action is confirmed.")
+    if event_categories["dns_or_domain_events"]:
+        category_recommendations.append("Confirm the queried domain and review related DNS, proxy, and endpoint events. Add a block only after validating the domain with an approved source.")
     if high_risk:
         recommendations = []
         if burst_failure_sources or failures_then_success:
             recommendations.append("Check the affected account and source IP in the identity provider; verify the successful session. If unauthorized, reset credentials, revoke sessions, and enable or enforce MFA.")
         if high_cvss_vulnerability_events:
             recommendations.append("Verify the CVE, product/version, asset, and evidence in the source scanner. Apply the vendor fix, validate the installed version, then rescan; prioritize any confirmed CISA KEV entry.")
+        recommendations.extend(category_recommendations)
         explanations = []
         if burst_failure_sources or failures_then_success:
             explanations.append("The log contains a correlated authentication pattern: at least five failures from one source within five minutes, or a successful login from a source that had earlier failures. This is a high-priority review lead, not proof that an account was compromised.")
@@ -1144,19 +1176,25 @@ def analyze_logs(value):
             recommendations.append("Compare privileged actions and account changes with approved change records; investigate or revert only actions confirmed as unauthorized.")
         if reported_vulnerability_events:
             recommendations.append("Verify reported CVEs, product/version, affected asset, and evidence in the source scanner. If confirmed, follow the vendor advisory, patch, and rescan.")
-        if any(event_categories.values()) and not recommendations:
-            recommendations.append("Open matching events in the original log source and validate the event context before taking action.")
+        elif cvss_reference_events:
+            recommendations.append("Check the original scanner record to identify which asset and finding this CVSS value belongs to; do not prioritize from an unverified score alone.")
+        recommendations.extend(category_recommendations)
         if reported_vulnerability_events and not (failed or counts["privileged_events"] or counts["account_changes"] or any(event_categories.values())):
             explanation = "The input reports one or more vulnerability findings, but no complete CVSS v3.1 vector at High or Critical severity was available. CyberShield did not verify the CVE, affected product, scanner evidence, or remediation status."
         elif failed and rapid_failure_sources:
             explanation = f"The sample has {failed} authentication-failure line(s), including at least 2 from the same source within 5 minutes. No same-source successful login, five-failure burst, privileged command, or account change was identified. This warrants review, but the small sample does not meet the stronger alert threshold."
         elif failed and repeated_failure_sources:
             explanation = f"The sample has {failed} authentication-failure line(s), including repeated attempts from the same source. No same-source successful login, five-failure burst, privileged command, or account change was identified. This warrants review, but the small sample does not meet the stronger alert threshold."
+        elif cvss_reference_events and not reported_vulnerability_events:
+            explanation = "CVSS data was present in the supplied log, but no explicit vulnerability-finding statement was recognized. Verify its source record and affected asset; the score alone does not confirm a vulnerability."
+        elif any(event_categories.values()):
+            explanation = "One or more event-category rules matched log wording. These are review leads, not confirmed attacks; verify each event in its original source before acting."
         else:
             explanation = "One or more lines matched common failure, privileged-command, or account-change phrases. The analyzer searches words and correlates visible timestamps and source addresses; it cannot validate the event source or determine whether the action was authorized."
     else:
         recommendations = ["No configured warning keywords matched. Compare with other system logs; this does not prove the system is safe."]
         explanation = "No configured high-priority phrases matched. If successful-login phrases were found, they are shown as counts; absence of warning phrases does not prove the system is free of suspicious activity."
+    recommendations = list(dict.fromkeys(recommendations))[:5]
     return {
         "label": (
             "Log activity needs review" if needs_review
@@ -1164,7 +1202,7 @@ def analyze_logs(value):
             else "No matching patterns — no warning found"
         ),
         "risk": "High" if high_risk else "Low" if needs_review else "Normal",
-        "summary": f"Reviewed {len(lines)} non-empty log line(s) across authentication, privilege, account-change, malware, network, web-attack, process, data-policy, and DNS pattern groups. This is a local text-pattern review; matching wording is not proof of an attack.",
+        "summary": f"Reviewed {len(lines)} non-empty line(s); {sum(bool(event['matched_rule']) for event in log_events)} matched configured review rules. CVE references: {len({cve for event in log_events for cve in event['cves']})}; complete CVSS v3.1 vectors scored: {sum(cvss_severity_counts.values())}.",
         "indicators": indicators,
         "explanation": explanation,
         "recommendations": recommendations,
@@ -1184,7 +1222,8 @@ def analyze_logs(value):
             "Event category matches": str(sum(event_categories.values())),
             "Log lines with detailed records": str(len(log_events)),
             "Unique IP addresses observed": str(len({address for event in log_events for address in event["other_ips"]} | {event["source_ip"] for event in log_events if event["source_ip"] != "Not present"} | {event["destination_ip"] for event in log_events if event["destination_ip"] != "Not present"})),
-            "CVSS Base score": "Calculated only from a complete CVSS v3.1 vector in the input; otherwise left unassigned.",
+            "Reported vulnerability findings": str(len(reported_vulnerability_events)),
+            "CVSS v3.1 vectors scored": str(sum(cvss_severity_counts.values())),
         },
         "target": f"Pasted log sample ({len(lines)} lines)",
         "line_count": len(lines),
@@ -1193,6 +1232,7 @@ def analyze_logs(value):
         "log_severity_counts": log_severity_counts,
         "cvss_severity_counts": cvss_severity_counts,
         "cvss_unscored_count": len(log_events) - sum(cvss_severity_counts.values()),
+        "reported_vulnerability_count": len(reported_vulnerability_events),
         "log_events": log_events,
         "analysis_scope": (
             "Local log parsing only; every non-empty input line is represented in the report. The original unmodified text is not retained; a sanitized line excerpt and recognized structured fields are saved. "

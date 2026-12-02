@@ -112,7 +112,7 @@
               <td><code>{{ event.destination_ip }}{% if event.destination_port != 'Not present' %}:{{ event.destination_port }}{% endif %}</code></td>
               <td>{{ event.protocol }}</td>
               <td>{% if event.cves %}{% for cve in event.cves %}<a class="cve-reference" href="https://nvd.nist.gov/vuln/detail/{{ cve }}" target="_blank" rel="noopener noreferrer">{{ cve }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="report-muted">—</span>{% endif %}</td>
-              <td class="cvss-details-cell">{% if event.cvss_as_reported != 'Not present' or event.cvss_vector_as_reported != 'Not present' %}{% if event.cvss_as_reported != 'Not present' %}<strong>As reported:</strong> {{ event.cvss_as_reported }} / {{ event.cvss_reported_severity }}<br>{% endif %}{% if event.cvss_base_calculated != 'Not calculated' %}<strong>Calculated v3.1 Base:</strong> {{ event.cvss_base_calculated }} / {{ event.cvss_severity }}<br>{% endif %}{% if event.cvss_vector_as_reported != 'Not present' %}<code class="cvss-vector">{{ event.cvss_vector_as_reported }}</code><br>{% endif %}<small class="cvss-note">{{ event.cvss_note }}</small>{% else %}<span class="report-muted">No CVSS supplied</span>{% endif %}</td>
+              <td class="cvss-details-cell">{% if event.cvss_as_reported != 'Not present' or event.cvss_vector_as_reported != 'Not present' %}{% if event.cvss_as_reported != 'Not present' %}<strong>As reported:</strong> {{ event.cvss_as_reported }}<br>{% endif %}{% if event.cvss_base_calculated != 'Not calculated' %}<strong>Calculated v3.1 Base:</strong> {{ event.cvss_base_calculated }} / {{ event.cvss_severity }}<br>{% endif %}{% if event.cvss_vector_as_reported != 'Not present' %}<code class="cvss-vector">{{ event.cvss_vector_as_reported }}</code><br>{% endif %}<small class="cvss-note">{{ event.cvss_note }}</small>{% else %}<span class="report-muted">No CVSS supplied</span>{% endif %}</td>
             </tr>
             <tr><td colspan="7"><details><summary>Extracted fields and sanitized line</summary>
               {% if event.fields %}<ul>{% for key, value in event.fields.items() %}<li><code>{{ key }}</code>: {{ value }}</li>{% endfor %}</ul>{% endif %}
@@ -145,7 +145,7 @@
   {% if details.recommendations %}
     <section class="content-panel">
       <div class="panel-heading"><div><h3>Suggested next steps</h3><p>Use these as review guidance and check activity in context.</p></div></div>
-      <ul class="detail-list">{% for item in details.recommendations %}<li>{{ item }}</li>{% endfor %}</ul>
+      <ol class="detail-list">{% for item in details.recommendations %}<li>{{ item }}</li>{% endfor %}</ol>
     </section>
   {% endif %}
 

@@ -84,7 +84,8 @@
         <div><span>Authentication failures</span><strong>{{ result.counts.authentication_failures }}</strong></div>
         <div><span>Repeated failure sources</span><strong>{{ result.counts.repeated_failure_sources }}</strong></div>
         <div><span>Failures then success</span><strong>{{ result.counts.failures_then_success }}</strong></div>
-        <div><span>Reported vulnerability findings</span><strong>{{ result.cvss_severity_counts.values()|sum }}</strong></div>
+        <div><span>Reported vulnerability findings</span><strong>{{ result.reported_vulnerability_count }}</strong></div>
+        <div><span>CVSS v3.1 vectors scored</span><strong>{{ result.cvss_severity_counts.values()|sum }}</strong></div>
         <div><span>Distinct IPs identified</span><strong>{{ result.facts['Unique IP addresses observed'] }}</strong></div>
       </div>
       {% endif %}
@@ -97,14 +98,14 @@
             <td>{{ event.timestamp }}<br><small>Line {{ event.line }}</small></td><td>{{ event.event }}</td><td>{{ event.severity }}</td>
             <td><code>{{ event.source_ip }}{% if event.source_port != 'Not present' %}:{{ event.source_port }}{% endif %}</code>{% if event.other_ips %}<br><small>Unattributed: {{ event.other_ips|join(', ') }}</small>{% endif %}</td>
             <td><code>{{ event.destination_ip }}{% if event.destination_port != 'Not present' %}:{{ event.destination_port }}{% endif %}</code></td><td>{{ event.protocol }}</td>
-            <td>{% if event.cves %}{{ event.cves|join(', ') }}{% else %}—{% endif %}{% if event.cvss_as_reported != 'Not present' %}<br>CVSS {{ event.cvss_as_reported }}{% elif event.cvss_base_calculated != 'Not calculated' %}<br>CVSS {{ event.cvss_base_calculated }}{% endif %}</td>
+            <td>{% if event.cves %}{{ event.cves|join(', ') }}{% else %}—{% endif %}{% if event.cvss_as_reported != 'Not present' %}<br>As reported: {{ event.cvss_as_reported }}{% endif %}{% if event.cvss_base_calculated != 'Not calculated' %}<br>CVSS v3.1 Base: {{ event.cvss_base_calculated }} / {{ event.cvss_severity }}{% endif %}{% if event.cvss_vector_as_reported != 'Not present' %}<br><code>{{ event.cvss_vector_as_reported }}</code>{% endif %}</td>
           </tr>{% endfor %}</tbody></table></div>
           <p class="scanner-privacy-note">CVE/CVSS values are shown only when present in the supplied text. This log review does not validate them against a vulnerability database.</p>
           </details>
         </div>
       {% endif %}
-      {% if result.recommendations %}<div class="indicator-block mitigation-guidance"><h4>Mitigation</h4><ul class="detail-list">{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ul><p class="scanner-privacy-note">Check original events and product/vendor evidence before acting. This log review does not confirm compromise or independently validate CVEs.</p><div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div></div>{% endif %}
-      <div class="indicator-block"><h4>Observed indicators</h4><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></div>
+      {% if result.recommendations %}<div class="indicator-block mitigation-guidance"><h4>Mitigation / next steps</h4><ol class="detail-list">{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ol><p class="scanner-privacy-note">Validate the original event and asset before taking action. Keyword matches alone do not confirm compromise; CVEs and source scanner evidence are not independently verified.</p><div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div></div>{% endif %}
+      <div class="indicator-block"><details class="report-more"><summary>Observed indicators ({{ result.indicators|length }})</summary><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></details></div>
       {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary. Create an account to save future reports.</p>{% endif %}
     </section>
   {% endif %}

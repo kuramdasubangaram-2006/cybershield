@@ -330,6 +330,8 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             ("Failure sources followed by success", counts.get("failures_then_success", "Not available")),
             ("Unique source/destination IPs identified", len(ips)),
             ("Distinct CVE identifiers present", len(cves)),
+            ("Reported vulnerability findings", details.get("facts", {}).get("Reported vulnerability findings", "Not available")),
+            ("CVSS v3.1 vectors scored", details.get("facts", {}).get("CVSS v3.1 vectors scored", "Not available")),
         ):
             rows.append([paragraph(label, small_style), paragraph(str(value), small_style)])
         summary_table = Table(rows, colWidths=[95 * mm, 78 * mm], repeatRows=1, hAlign="LEFT")
@@ -349,8 +351,8 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
         recommendations = [str(item) for item in details.get("recommendations", []) if item]
         if recommendations:
             story.append(Paragraph("Recommended actions", heading_style))
-            for item in recommendations[:5]:
-                story.append(paragraph("• " + item, small_style))
+            for action_number, item in enumerate(recommendations[:5], start=1):
+                story.append(paragraph(f"{action_number}. {item}", small_style))
         story.append(paragraph("CVE/CVSS values appear only when supplied. CVSS v3.1 is calculated only from a complete supplied vector; vulnerabilities and affected assets are not independently verified. This is a log review, not a Nessus scan.", small_style))
 
     if details.get("log_events") and scan["module"] != "Log Analysis":
@@ -386,7 +388,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             if has_vulnerability_data:
                 cvss_parts = []
                 if event.get("cvss_as_reported") not in (None, "Not present"):
-                    cvss_parts.append(f"As reported: {event.get('cvss_as_reported')} ({event.get('cvss_reported_severity', 'Not assigned')})")
+                    cvss_parts.append(f"CVSS score as reported: {event.get('cvss_as_reported')} (not independently classified)")
                 if event.get("cvss_base_calculated") not in (None, "Not calculated"):
                     cvss_parts.append(f"Calculated v3.1 Base: {event.get('cvss_base_calculated')} ({event.get('cvss_severity', 'Not assigned')})")
                 if event.get("cvss_vector_as_reported") not in (None, "Not present"):
