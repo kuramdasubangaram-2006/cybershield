@@ -14,12 +14,12 @@
       <label class="form-label" for="file">File</label>
       <div class="file-input-row">
         <input class="form-control" id="file" name="file" type="file" required>
-        <button class="btn sign-in-button scanner-button" type="submit">Analyze <span aria-hidden="true">→</span></button>
+        <button class="btn sign-in-button scanner-button" type="submit" name="scan_mode" value="local">Analyze locally <span aria-hidden="true">→</span></button>
       </div>
-      <label class="vt-consent"><input type="checkbox" name="vt_submit_file" value="yes"><span><strong>Optional CyberShield multi-engine scan:</strong> send the full file to CyberShield's connected external scanning service. Submitted files may be retained or shared by that service. Do not submit confidential or private files.</span></label>
+      <div class="scanner-external-action"><button class="btn scanner-external-button" type="submit" name="scan_mode" value="external">Scan with external vendors <span aria-hidden="true">↗</span></button><p>Uploads the full file to an external scanning service for vendor results. It may be retained or shared. Do not upload private or confidential files.</p></div>
     </form>{% endif %}
     {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
-    <p class="scanner-privacy-note"><span class="secure-dot"></span> CyberShield checks the file in memory and does not save its bytes. The optional checkbox sends the full file to an external multi-engine scanning service, where it may be retained or shared. {% if current_user %}The file name, hash, type, size, and findings are added to your account history.{% else %}Guest findings are temporary and are not saved.{% endif %}</p>
+    <p class="scanner-privacy-note"><span class="secure-dot"></span> Local analysis checks the file in memory and does not save its bytes. Only the external-vendor button uploads the file. {% if current_user %}The file name, hash, type, and findings are added to your account history.{% else %}Guest findings are temporary and are not saved.{% endif %}</p>
   </section>
 
   {% if result %}

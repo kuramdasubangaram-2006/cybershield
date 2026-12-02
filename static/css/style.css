@@ -272,6 +272,10 @@ body.login-page {
 .log-count-grid span { color: #8094ab; font-size: 0.63rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .log-count-grid strong { color: #dce7f4; font-size: 1.18rem; }
 .scanner-button { min-width: 132px; min-height: 49px; padding: 0 14px; }
+.scanner-external-action { display: grid; justify-items: start; gap: 5px; margin-top: 10px; }
+.scanner-external-button { min-height: 42px; padding: 0 13px; border: 1px solid rgba(73, 205, 232, .48); border-radius: 8px; background: rgba(26, 117, 155, .17); color: #a8efff; font: inherit; font-size: .76rem; font-weight: 650; cursor: pointer; }
+.scanner-external-button:hover { background: rgba(26, 157, 191, .28); border-color: rgba(73, 220, 245, .72); color: #e0fbff; }
+.scanner-external-action p { max-width: 640px; margin: 0; color: #a7b8cb; font-size: .7rem; line-height: 1.45; }
 .scanner-privacy-note { display: flex; align-items: center; gap: 9px; margin: 15px 0 0; color: #7f91a7; font-size: 0.72rem; }
 .scanner-privacy-note .secure-dot { width: 6px; height: 6px; flex: 0 0 6px; }
 .result-panel { border-color: rgba(66, 216, 232, 0.2); }

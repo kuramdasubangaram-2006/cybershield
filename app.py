@@ -15,6 +15,7 @@ import secrets
 import shlex
 from datetime import datetime, timezone, timedelta
 from pathlib import Path, PurePath
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
 from dotenv import load_dotenv
@@ -1753,7 +1754,7 @@ def create_app():
                     try:
                         result = analyze_file(secure_filename(uploaded.filename), content)
                         api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
-                        if request.form.get("vt_submit_file") == "yes" and api_key:
+                        if request.form.get("scan_mode") == "external" and api_key:
                             vt_report = virustotal_submit_file(secure_filename(uploaded.filename), content, api_key)
                         else:
                             vt_report = virustotal_lookup("files", result["sha256"], api_key)
