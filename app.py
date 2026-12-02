@@ -1945,6 +1945,12 @@ def create_app():
         except (TypeError, json.JSONDecodeError):
             details = {}
         if isinstance(details, dict):
+            if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
+                details["facts"] = {
+                    key: value for key, value in details["facts"].items()
+                    if key not in {"CVSS Base score", "Byte entropy", "Static pattern groups matched"}
+                    and not key.startswith("PE ")
+                }
             details = ensure_saved_log_summaries(details)
         return render_template(
             "scan_detail.html",
@@ -1959,6 +1965,7 @@ def create_app():
     def refresh_file_analysis(scan_id):
         if not validate_csrf():
             abort(400)
+        automatic_check = request.args.get("auto") == "1"
         viewer = get_current_user()
         db = get_db()
         scan = db.execute(
@@ -1983,18 +1990,20 @@ def create_app():
         api_key = current_app.config.get("VIRUSTOTAL_API_KEY", "")
         status = virustotal_file_analysis_status(analysis_id, api_key)
         if status != "Completed":
-            flash(
-                "Vendor analysis is still processing. Check again shortly; no verdict is shown until results are ready."
-                if status == "Submitted" else
-                "Could not check the vendor analysis right now. Your saved scan is unchanged; try again later.",
-                "info" if status == "Submitted" else "error",
-            )
+            if status != "Submitted" or not automatic_check:
+                flash(
+                    "Vendor analysis is still processing. Check again shortly; no verdict is shown until results are ready."
+                    if status == "Submitted" else
+                    "Could not check the vendor analysis right now. Your saved scan is unchanged; try again later.",
+                    "info" if status == "Submitted" else "error",
+                )
             return redirect(url_for("scan_detail", scan_id=scan_id))
 
         sha256 = details.get("sha256") if isinstance(details, dict) else None
         completed_report = virustotal_lookup("files", sha256, api_key)
         if completed_report.get("status") != "Report found":
-            flash("Analysis finished, but the completed vendor report is not available yet. Please check again shortly.", "info")
+            if not automatic_check:
+                flash("Analysis finished, but the completed vendor report is not available yet. Please check again shortly.", "info")
             return redirect(url_for("scan_detail", scan_id=scan_id))
 
         pending_suffix = " The file was submitted through CyberShield's optional multi-engine analysis; vendor counts are not ready yet."
@@ -2013,7 +2022,8 @@ def create_app():
             (result["risk"], result["summary"], json.dumps(details, ensure_ascii=False), scan_id),
         )
         db.commit()
-        flash("Vendor results are ready. The report and verdict chart have been updated.", "success")
+        if not automatic_check:
+            flash("Vendor results are ready. The report and verdict chart have been updated.", "success")
         return redirect(url_for("scan_detail", scan_id=scan_id))
 
     @app.get("/scans/<int:scan_id>/report.pdf")

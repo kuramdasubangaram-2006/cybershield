@@ -26,7 +26,7 @@
       <p class="result-summary">CyberShield's multi-engine results: {{ summary_stats.get('malicious', 0) }} malicious, {{ summary_stats.get('suspicious', 0) }} suspicious, {{ summary_stats.get('harmless', 0) }} harmless, {{ summary_undetected }} undetected, and {{ summary_other }} other/unavailable across {{ summary_total }} vendor results. These results do not guarantee safety.</p>
     {% else %}<p class="result-summary">{{ scan.summary|replace('CyberShield multi-engine\'s', 'CyberShield\'s multi-engine')|replace('VirusTotal', 'CyberShield') }}</p>{% endif %}
     {% if details.virustotal %}
-      <div class="indicator-block vt-report-panel"><h4>CyberShield multi-engine analysis</h4><p><strong>{{ details.virustotal.status }}</strong>{% if details.virustotal.http_status %} (HTTP {{ details.virustotal.http_status }}){% endif %}</p>
+      <div class="indicator-block vt-report-panel"><h4>CyberShield multi-engine analysis</h4><p><strong>{% if details.virustotal.status == 'Submitted' %}Scanning{% else %}{{ details.virustotal.status }}{% endif %}</strong>{% if details.virustotal.http_status %} (HTTP {{ details.virustotal.http_status }}){% endif %}</p>
         {% if details.virustotal.status == 'Report found' %}
           {% set vt_total = details.virustotal.stats.values()|sum %}
           {% set vt_mal = details.virustotal.stats.get('malicious', 0) %}{% set vt_susp = details.virustotal.stats.get('suspicious', 0) %}{% set vt_harmless = details.virustotal.stats.get('harmless', 0) %}{% set vt_undetected = details.virustotal.stats.get('undetected', 0) %}{% set vt_other = vt_total - vt_mal - vt_susp - vt_harmless - vt_undetected %}
@@ -171,4 +171,32 @@
   {% endif %}
 
   <div><a class="primary-link" href="{{ url_for('alerts_history') }}">← Back to Alerts &amp; History</a></div>
+
+  {% if scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' and details.virustotal.get('analysis_id') and details.get('sha256') %}
+    <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        const form = document.querySelector('.inline-refresh-form');
+        if (!form) return;
+        const key = 'cybershield-vendor-refresh-{{ scan.id }}';
+        const attempts = Number(sessionStorage.getItem(key) || '0');
+        let status = document.getElementById('vendor-auto-status');
+        if (!status) {
+          status = document.createElement('p');
+          status.id = 'vendor-auto-status';
+          status.className = 'scanner-privacy-note';
+          form.insertAdjacentElement('afterend', status);
+        }
+        if (attempts >= 12) {
+          status.textContent = 'Vendor results are taking longer than usual. You can check again with the button above.';
+          return;
+        }
+        sessionStorage.setItem(key, String(attempts + 1));
+        status.textContent = 'Checking for the vendor pie chart and results automatically…';
+        const action = new URL(form.action, window.location.href);
+        action.searchParams.set('auto', '1');
+        form.action = action.toString();
+        window.setTimeout(function () { form.requestSubmit(); }, 8000);
+      });
+    </script>
+  {% endif %}
 {% endblock %}

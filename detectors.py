@@ -518,7 +518,6 @@ def analyze_file(filename, content):
         "File size": f"{size} bytes",
         "Extension": suffix or "None",
         "Antivirus / file reputation": "Not checked — no antivirus or reputation provider is connected.",
-        "CVSS Base score": "Not applicable — static file indicators are not CVE-based vulnerability findings.",
     }
     review_caution = False
     confirmed_warning = False
@@ -734,7 +733,11 @@ def analyze_file(filename, content):
         "indicators": indicators,
         "explanation": explanation,
         "recommendations": recommendations,
-        "facts": facts,
+        "facts": {
+            key: value for key, value in facts.items()
+            if key not in {"CVSS Base score", "Byte entropy", "Static pattern groups matched"}
+            and not key.startswith("PE ")
+        },
         "findings": findings,
         "analysis_scope": "Static local review only; no code execution or disk extraction. No antivirus engine or live reputation lookup was used. The EMBER 2018 byte-histogram research baseline was evaluated but not activated: internal held-out ROC AUC was 0.680 and recall was 0.33% at a 0.20% false-positive rate. This result therefore uses static indicators only; no malware verdict is produced.",
         "target": name,

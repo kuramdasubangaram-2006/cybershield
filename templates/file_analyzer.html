@@ -40,7 +40,7 @@
       {% if result.virustotal %}
         <div class="indicator-block vt-report-panel">
           <h4>CyberShield multi-engine analysis</h4>
-          <p><strong>{{ result.virustotal.status }}</strong>{% if result.virustotal.http_status %} (HTTP {{ result.virustotal.http_status }}){% endif %}</p>
+          <p><strong>{% if result.virustotal.status == 'Submitted' %}Scanning{% else %}{{ result.virustotal.status }}{% endif %}</strong>{% if result.virustotal.http_status %} (HTTP {{ result.virustotal.http_status }}){% endif %}</p>
           {% if result.virustotal.status == 'Report found' %}
             {% set vt_total = result.virustotal.stats.values()|sum %}
             {% set vt_mal = result.virustotal.stats.get('malicious', 0) %}
@@ -69,7 +69,7 @@
           {% elif result.virustotal.status == 'No prior report' %}
             <p>No existing CyberShield multi-engine report matches this file hash. The file was not uploaded, so vendor results are unavailable.</p>
           {% elif result.virustotal.status == 'Submitted' %}
-            <p>Submitted for analysis. Vendor counts are not ready yet.{% if result.scan_id %} <a href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open the saved scan</a> and use “Check analysis status” to refresh its report and chart.{% else %} Wait for processing, then select the same file again and analyze without the submit option to look up the completed report.{% endif %}</p>
+            <p>Vendor scan is in progress. The pie chart and vendor results will appear as soon as the service finishes. {% if result.scan_id %}<a href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open scan results</a>. This page will open the saved report automatically.{% else %}Create an account to save and refresh this scan report.{% endif %}</p>
           {% elif result.virustotal.status == 'Not configured' %}
             <p>Add the private multi-engine scanning API key in Render to enable existing-hash lookups. The key is never shown in the browser.</p>
           {% else %}<p>Vendor reputation is unknown because the lookup did not complete. No clean verdict is inferred.</p>{% endif %}
@@ -82,6 +82,14 @@
       {% if result.recommendations %}<div class="indicator-block"><h4>Suggested next steps</h4><ul>{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
       {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary. Create an account to save future reports.</p>{% endif %}
     </section>
+  {% endif %}
+
+  {% if result and result.virustotal and result.virustotal.status == 'Submitted' and result.scan_id %}
+    <script>
+      window.setTimeout(function () {
+        window.location.href = {{ url_for('scan_detail', scan_id=result.scan_id)|tojson }};
+      }, 1500);
+    </script>
   {% endif %}
 
 {% endblock %}
