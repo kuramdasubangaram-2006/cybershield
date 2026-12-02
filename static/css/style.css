@@ -2029,7 +2029,7 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .vt-vendor-list > summary { color: #83dcff; cursor: pointer; font-weight: 700; }
 .vt-chart-row { display: flex; align-items: center; gap: 16px; margin: 12px 0; }
 .vt-chart-row > p { max-width: 320px; margin: 0; color: #c2d3e9; font-size: .78rem; }
-.vt-donut { display: grid; width: 132px; height: 132px; flex: none; place-items: center; border-radius: 50%; background: conic-gradient(#ff647d 0 var(--vt-mal), #ffbd56 var(--vt-mal) var(--vt-susp), #35d6a4 var(--vt-susp) var(--vt-clean), #4eb2ff var(--vt-clean) 100%); box-shadow: 0 0 22px rgba(65,174,255,.14); }
+.vt-donut { display: grid; width: 132px; height: 132px; flex: none; place-items: center; border-radius: 50%; background: conic-gradient(#ff647d 0 var(--vt-mal), #ffbd56 var(--vt-mal) var(--vt-susp), #35d6a4 var(--vt-susp) var(--vt-clean), #4eb2ff var(--vt-clean) var(--vt-undetected), #60758f var(--vt-undetected) 100%); box-shadow: 0 0 22px rgba(65,174,255,.14); }
 .vt-donut > span { display: grid; width: 86px; height: 86px; align-content: center; justify-items: center; border: 1px solid rgba(143,196,231,.2); border-radius: 50%; background: #0b1b30; color: #f4f8ff; font-size: 1.1rem; font-weight: 800; }
 .vt-donut small { color: #a9c4e6; font-size: .64rem; font-weight: 600; }
 .vt-vendor-list .table-responsive { max-height: 420px; margin-top: 9px; overflow: auto; }
@@ -2044,3 +2044,37 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .vt-consent { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(255,184,77,.26); border-radius: 8px; background: rgba(124,77,31,.1); color: #d9e6f5; font-size: .77rem; line-height: 1.5; }
 .vt-consent input { flex: none; margin-top: 3px; accent-color: #4fb9ff; }
 @media (max-width: 640px) { .vt-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vt-chart-row { align-items: flex-start; flex-direction: column; } }
+
+/* File analyzer glass panels keep the moving backdrop visible without washing out report text. */
+.dashboard-page .dashboard-content .file-analysis-panel {
+  border-color: rgba(104, 193, 235, .42);
+  background: linear-gradient(145deg, rgba(5, 17, 36, .92), rgba(8, 24, 48, .90));
+  box-shadow: 0 18px 42px rgba(0, 5, 18, .42), inset 0 1px rgba(193, 228, 255, .11);
+  backdrop-filter: blur(8px);
+}
+.dashboard-page .dashboard-content .file-analysis-panel :is(h2,h3,h4,p,small,label,span,td,th,strong,code) {
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+.dashboard-page .dashboard-content .file-analysis-panel .result-summary,
+.dashboard-page .dashboard-content .file-analysis-panel .scanner-privacy-note { color: #d5e4f7; }
+.dashboard-page .dashboard-content .file-analysis-panel .result-topline h3,
+.dashboard-page .dashboard-content .file-analysis-panel .panel-heading h3,
+.dashboard-page .dashboard-content .file-analysis-panel .vt-report-panel h4 { color: #8de8ff; }
+.dashboard-page .dashboard-content .file-analysis-panel .scan-detail-facts > div,
+.dashboard-page .dashboard-content .file-analysis-panel .indicator-block {
+  border-color: rgba(135, 183, 232, .34);
+  background: rgba(10, 27, 52, .83);
+}
+.dashboard-page .dashboard-content .file-analysis-panel .scan-detail-facts span,
+.dashboard-page .dashboard-content .file-analysis-panel .vt-score span { color: #c6d8ed; }
+.dashboard-page .dashboard-content .file-analysis-panel .scan-detail-facts strong { color: #f2f7ff; }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-score { background: rgba(9, 22, 44, .9); }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-score-grid { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list .table-responsive { border: 1px solid rgba(145,180,225,.25); border-radius: 9px; }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list table { --bs-table-color: #edf5ff; --bs-table-bg: transparent; --bs-table-border-color: rgba(145,180,225,.2); font-size: .84rem; }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list th { background: #10243f; color: #a8eaff; }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list td { color: #e8f1ff; background: rgba(8,20,40,.84); border-color: rgba(145,180,225,.2); vertical-align: middle; }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list tbody tr:hover td { background: rgba(25,54,88,.96); }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-consent { color: #e4eefb; background: rgba(75, 51, 17, .34); border-color: rgba(255, 198, 91, .4); }
+.dashboard-page .dashboard-content .file-analysis-panel .vt-consent strong { color: #ffe0a1; }

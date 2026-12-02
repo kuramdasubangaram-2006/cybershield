@@ -107,15 +107,20 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
     ]
 
     def paragraph(value, style=body_style):
-        return Paragraph(escape(_pdf_text(value)).replace("\n", "<br/>"), style)
+        text = _pdf_text(value)
+        text = text.replace("VirusTotal", "CyberShield multi-engine")
+        return Paragraph(escape(text).replace("\n", "<br/>"), style)
 
     def add_section(title, lines):
+        title = title.replace("VirusTotal", "CyberShield multi-engine")
         story.append(Paragraph(escape(title), heading_style))
         if not lines:
             story.append(paragraph("No details were saved for this section.", small_style))
             return
         for line in lines:
-            story.append(Paragraph("- " + escape(_pdf_text(line)).replace("\n", "<br/>"), body_style))
+            text = _pdf_text(line)
+            text = text.replace("VirusTotal", "CyberShield multi-engine")
+            story.append(Paragraph("- " + escape(text).replace("\n", "<br/>"), body_style))
 
     target = scan["target"]
     if scan["module"] == "URL Scanner":
@@ -148,26 +153,27 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
         if vt_report.get("status") == "Report found":
             stats = vt_report.get("stats") or {}
             total = sum(value for value in stats.values() if isinstance(value, int))
-            add_section("VirusTotal vendor analysis", [
-                f"Existing report: {stats.get('malicious', 0)} malicious / {total} total engine results; "
-                f"{stats.get('suspicious', 0)} suspicious; {stats.get('harmless', 0)} harmless.",
-                "These are provider detections, not CVSS; zero detections do not guarantee safety.",
+            add_section("CyberShield multi-engine analysis", [
+                f"Returned results: {stats.get('malicious', 0)} malicious / {total} total; "
+                f"{stats.get('suspicious', 0)} suspicious; {stats.get('harmless', 0)} harmless; "
+                f"{stats.get('undetected', 0)} undetected.",
+                "External engine data; this is not a CVSS score, and no result can guarantee safety.",
             ])
             if vt_report.get("engines"):
                 add_section("Vendor results", [
-                    f"{item.get('name', 'Vendor')} — {item.get('category', 'unrated')}: {item.get('result', 'No result')}"
+                    f"{item.get('name', 'Vendor')} — {item.get('category', 'unrated')}: {('No detection reported' if item.get('category') == 'undetected' and item.get('result') == 'No result' else item.get('result', 'No result'))}"
                     for item in vt_report["engines"] if isinstance(item, dict)
                 ])
         elif vt_report.get("status") == "Submitted":
-            add_section("VirusTotal vendor analysis", [
-                "Pending: VirusTotal is still processing the submitted file. No clean or malicious verdict is available yet. Upload the same file again later without selecting the submit option to check for a completed report.",
+            add_section("CyberShield multi-engine analysis", [
+                "Pending: the connected external service is still processing the submitted file. No clean or malicious verdict is available yet. Upload the same file again later without selecting the submit option to check for a completed report.",
             ])
         elif vt_report.get("status") == "No prior report":
-            add_section("VirusTotal vendor analysis", [
+            add_section("CyberShield multi-engine analysis", [
                 "No existing hash report was found. The file was not uploaded for analysis, so its vendor reputation is unknown.",
             ])
         else:
-            add_section("VirusTotal vendor analysis", [
+            add_section("CyberShield multi-engine analysis", [
                 f"{vt_report.get('status', 'Unavailable')}. No completed vendor score is available; CyberShield did not infer a clean verdict."
             ])
 

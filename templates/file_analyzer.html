@@ -2,10 +2,10 @@
 {% block content %}
   <section class="welcome-row">
     <div><p class="eyebrow">ANALYSIS TOOL</p><h2>File Analyzer</h2><p>Review file structure, archive/document markers, executable metadata, printable strings, and suspicious content patterns.</p></div>
-    <span class="panel-tag">LOCAL CHECKS ONLY</span>
+    <span class="panel-tag">{% if result and result.virustotal and result.virustotal.status in ('Report found', 'Submitted') %}LOCAL + MULTI-ENGINE{% else %}LOCAL CHECKS ONLY{% endif %}</span>
   </section>
 
-  <section class="content-panel scanner-panel">
+  <section class="content-panel scanner-panel file-analysis-panel">
     <div class="panel-heading"><div><h3>Choose a file to review</h3><p>Maximum file size: 5 MB. The file is not saved or executed.</p></div></div>
     {% if current_user is none and guest_scans_remaining == 0 %}
       <div class="guest-limit-notice"><strong>Your 4 free scans are used.</strong><p>Sign in or create an account to continue scanning and save your reports.</p><a class="sign-in-button" href="{{ url_for('register') }}">Create account</a> <a class="text-link" href="{{ url_for('login') }}">Sign in</a></div>
@@ -16,55 +16,59 @@
         <input class="form-control" id="file" name="file" type="file" required>
         <button class="btn sign-in-button scanner-button" type="submit">Analyze <span aria-hidden="true">→</span></button>
       </div>
-      <label class="vt-consent"><input type="checkbox" name="vt_submit_file" value="yes"><span>Optional multi-vendor scan: send the full file to VirusTotal. Submitted files may be retained and shared with its security community. Do not send confidential or private files.</span></label>
+      <label class="vt-consent"><input type="checkbox" name="vt_submit_file" value="yes"><span><strong>Optional CyberShield multi-engine scan:</strong> send the full file to CyberShield's connected external scanning service. Submitted files may be retained or shared by that service. Do not submit confidential or private files.</span></label>
     </form>{% endif %}
     {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
-    <p class="scanner-privacy-note"><span class="secure-dot"></span> CyberShield checks the file in memory and does not save its bytes. The opt-in VirusTotal checkbox sends the full file to its service, where it may be retained/shared. {% if current_user %}Its name, hash, type, size, and findings are added to your account history.{% else %}Guest findings are temporary and are not saved.{% endif %}</p>
+    <p class="scanner-privacy-note"><span class="secure-dot"></span> CyberShield checks the file in memory and does not save its bytes. The optional checkbox sends the full file to an external multi-engine scanning service, where it may be retained or shared. {% if current_user %}The file name, hash, type, size, and findings are added to your account history.{% else %}Guest findings are temporary and are not saved.{% endif %}</p>
   </section>
 
   {% if result %}
-    <section class="content-panel result-panel" aria-live="polite">
+    <section class="content-panel result-panel file-analysis-panel" aria-live="polite">
       <div class="result-topline">
         <div><p class="eyebrow">ANALYSIS RESULT</p><h3>{{ result.label }}</h3></div>
         <span class="risk-pill risk-{{ result.risk|risk_level|lower }}">{{ result.risk|risk_level }}</span>
       </div>
       <p class="result-target">{{ result.target }}</p>
-      <p class="result-summary">{{ result.summary }}</p>
-      <p class="result-summary">{{ result.explanation }}</p>
-      {% if not result.virustotal or result.virustotal.status not in ('Report found', 'Submitted') %}<p class="scanner-privacy-note">CyberShield's local checks are not an antivirus scan. A VirusTotal vendor result requires an existing hash report or the explicit upload option; no antivirus verdict is inferred from local checks.</p>{% endif %}
-      {% if result.analysis_scope %}<p class="scanner-privacy-note">{{ result.analysis_scope }}</p>{% endif %}
-      <div class="scan-detail-facts">{% for label, value in result.facts.items() %}<div><span>{{ label }}</span><strong>{{ value }}</strong></div>{% endfor %}<div class="hash-fact"><span>SHA-256</span><code>{{ result.sha256 }}</code></div></div>
+      <p class="result-summary">{{ result.summary|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
+      <p class="result-summary">{{ result.explanation|replace('VirusTotal', 'CyberShield multi-engine') }}</p>
+      {% if not result.virustotal or result.virustotal.status not in ('Report found', 'Submitted') %}<p class="scanner-privacy-note">CyberShield's local checks are not an antivirus scan. A connected multi-engine report requires an existing hash record or the explicit upload option; no antivirus verdict is inferred from local checks.</p>{% endif %}
+      {% if result.analysis_scope %}<p class="scanner-privacy-note">{{ result.analysis_scope|replace('VirusTotal', 'CyberShield multi-engine') }}</p>{% endif %}
+      <div class="scan-detail-facts">{% for label, value in result.facts.items() %}<div><span>{{ label|replace('VirusTotal', 'CyberShield') }}</span><strong>{{ value|replace('VirusTotal', 'CyberShield multi-engine') }}</strong></div>{% endfor %}<div class="hash-fact"><span>SHA-256</span><code>{{ result.sha256 }}</code></div></div>
       {% if result.virustotal %}
         <div class="indicator-block vt-report-panel">
-          <h4>VirusTotal vendor analysis</h4>
+          <h4>CyberShield multi-engine analysis</h4>
           <p><strong>{{ result.virustotal.status }}</strong>{% if result.virustotal.http_status %} (HTTP {{ result.virustotal.http_status }}){% endif %}</p>
           {% if result.virustotal.status == 'Report found' %}
             {% set vt_total = result.virustotal.stats.values()|sum %}
             {% set vt_mal = result.virustotal.stats.get('malicious', 0) %}
             {% set vt_susp = result.virustotal.stats.get('suspicious', 0) %}
             {% set vt_clean = result.virustotal.stats.get('harmless', 0) %}
+            {% set vt_undetected = result.virustotal.stats.get('undetected', 0) %}
+            {% set vt_other = vt_total - vt_mal - vt_susp - vt_clean - vt_undetected %}
             {% set vt_mal_pct = (vt_mal * 100 / vt_total)|round(1) if vt_total else 0 %}
             {% set vt_susp_pct = ((vt_mal + vt_susp) * 100 / vt_total)|round(1) if vt_total else 0 %}
             {% set vt_clean_pct = ((vt_mal + vt_susp + vt_clean) * 100 / vt_total)|round(1) if vt_total else 0 %}
-            {% if vt_total %}<div class="vt-chart-row"><div class="vt-donut" role="img" aria-label="{{ vt_mal }} malicious detections out of {{ vt_total }} vendor results" style="--vt-mal:{{ vt_mal_pct }}%;--vt-susp:{{ vt_susp_pct }}%;--vt-clean:{{ vt_clean_pct }}%"><span>{{ vt_mal }}/{{ vt_total }}<small>detections</small></span></div><p>VirusTotal last-analysis ratio. Segments show malicious, suspicious, clean, and unrated or other results.</p></div>{% endif %}
+            {% set vt_undetected_pct = ((vt_mal + vt_susp + vt_clean + vt_undetected) * 100 / vt_total)|round(1) if vt_total else 0 %}
+            {% if vt_total %}<div class="vt-chart-row"><div class="vt-donut" role="img" aria-label="{{ vt_mal }} malicious, {{ vt_susp }} suspicious, {{ vt_clean }} harmless, {{ vt_undetected }} undetected, and {{ vt_other }} other results" style="--vt-mal:{{ vt_mal_pct }}%;--vt-susp:{{ vt_susp_pct }}%;--vt-clean:{{ vt_clean_pct }}%;--vt-undetected:{{ vt_undetected_pct }}%"><span>{{ vt_mal }}/{{ vt_total }}<small>malicious</small></span></div><p>Returned multi-engine results: malicious, suspicious, harmless, undetected, and other statuses are shown separately.</p></div>{% endif %}
             <div class="vt-score-grid">
               <div class="vt-score malicious"><span>Malicious</span><strong>{{ result.virustotal.stats.get('malicious', 0) }}</strong></div>
               <div class="vt-score suspicious"><span>Suspicious</span><strong>{{ result.virustotal.stats.get('suspicious', 0) }}</strong></div>
               <div class="vt-score harmless"><span>Clean / harmless</span><strong>{{ result.virustotal.stats.get('harmless', 0) }}</strong></div>
-              <div class="vt-score undetected"><span>Unrated / other</span><strong>{{ vt_total - result.virustotal.stats.get('malicious', 0) - result.virustotal.stats.get('suspicious', 0) - result.virustotal.stats.get('harmless', 0) }}</strong></div>
+              <div class="vt-score undetected"><span>Undetected</span><strong>{{ vt_undetected }}</strong></div>
+              <div class="vt-score other"><span>Other / unavailable</span><strong>{{ vt_other }}</strong></div>
             </div>
-            <p class="scanner-privacy-note">Engine score: {{ result.virustotal.stats.get('malicious', 0) }} malicious / {{ vt_total }} total engine results. This is an antivirus vendor count, not a CVSS score. Zero detections do not guarantee safety.</p>
+            <p class="scanner-privacy-note">{{ vt_mal }} malicious, {{ vt_susp }} suspicious, {{ vt_clean }} harmless, and {{ vt_undetected }} undetected out of {{ vt_total }} returned engine results. This vendor count is not a CVSS score and does not guarantee safety.</p>
             <details class="vt-vendor-list"><summary>View {{ result.virustotal.engines|length }} vendor results</summary>
               <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Security vendor</th><th>Result</th><th>Verdict</th></tr></thead><tbody>
-                {% for engine in result.virustotal.engines %}<tr><td>{{ engine.name }}</td><td>{{ engine.result }}</td><td><span class="vt-category vt-category-{{ engine.category }}">{% if engine.category == 'harmless' %}Clean{% elif engine.category in ('undetected', 'failure', 'type-unsupported') %}Unrated{% else %}{{ engine.category|title }}{% endif %}</span></td></tr>{% endfor %}
+                {% for engine in result.virustotal.engines %}<tr><td>{{ engine.name }}</td><td>{% if engine.category == 'undetected' and engine.result == 'No result' %}No detection reported{% else %}{{ engine.result }}{% endif %}</td><td><span class="vt-category vt-category-{{ engine.category }}">{% if engine.category == 'harmless' %}Harmless{% elif engine.category == 'undetected' %}Undetected{% elif engine.category in ('failure', 'timeout', 'confirmed-timeout', 'type-unsupported') %}Unavailable{% else %}{{ engine.category|title }}{% endif %}</span></td></tr>{% endfor %}
               </tbody></table></div>
             </details>
           {% elif result.virustotal.status == 'No prior report' %}
-            <p>No existing VirusTotal report matches this SHA-256. CyberShield did not upload the file, so vendor detections are unavailable.</p>
+            <p>No existing CyberShield multi-engine report matches this file hash. The file was not uploaded, so vendor results are unavailable.</p>
           {% elif result.virustotal.status == 'Submitted' %}
-            <p>Submitted for analysis. Vendor counts are not ready yet. Wait briefly, select the same file again, and run Analyze without checking the upload box to look up its report.</p>
+            <p>Submitted for analysis. Vendor counts are not ready yet. Wait briefly, select the same file again, and run Analyze without checking this box to look up the completed report.</p>
           {% elif result.virustotal.status == 'Not configured' %}
-            <p>Add a private <code>VIRUSTOTAL_API_KEY</code> in Render to enable existing-hash lookups. The API key is never shown in the browser.</p>
+            <p>Add the private multi-engine scanning API key in Render to enable existing-hash lookups. The key is never shown in the browser.</p>
           {% else %}<p>Vendor reputation is unknown because the lookup did not complete. No clean verdict is inferred.</p>{% endif %}
         </div>
       {% endif %}

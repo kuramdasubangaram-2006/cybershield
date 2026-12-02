@@ -276,10 +276,20 @@ def virustotal_lookup(kind, value, api_key):
     for key, item in raw_results.items():
         if not isinstance(item, dict):
             continue
+        category = str(item.get("category") or "unrated").lower()
+        raw_result = item.get("result")
+        if raw_result:
+            engine_result = str(raw_result)
+        elif category == "undetected":
+            engine_result = "No detection reported"
+        elif category in {"failure", "timeout", "confirmed-timeout", "type-unsupported"}:
+            engine_result = "No verdict returned"
+        else:
+            engine_result = "No result"
         engines.append({
             "name": str(item.get("engine_name") or key)[:100],
-            "category": str(item.get("category") or "unrated").lower(),
-            "result": str(item.get("result") or "No result")[:240],
+            "category": category,
+            "result": engine_result[:240],
             "version": str(item.get("engine_version") or "")[:40],
             "update": str(item.get("engine_update") or "")[:40],
         })
@@ -420,20 +430,27 @@ def analyze_url_live(value):
 
 def apply_file_virustotal_result(result, report):
     result["virustotal"] = report
+    result["summary"] = result["summary"].replace(
+        "no antivirus or live reputation scan was performed.",
+        "no local antivirus scan was performed.",
+    )
+    result["explanation"] = result["explanation"].replace(
+        "or run antivirus checks", "or run a local antivirus scan"
+    )
     if report["status"] == "Submitted":
-        result["facts"]["VirusTotal reputation"] = "Submitted for provider analysis; detections are not ready yet."
-        result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; VirusTotal submission is still processing."
-        result["summary"] += " The file was submitted to VirusTotal with explicit consent; vendor counts are not available yet."
+        result["facts"]["CyberShield multi-engine analysis"] = "Submitted; vendor results are still processing."
+        result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; the external multi-engine analysis is processing."
+        result["summary"] += " The file was submitted through CyberShield's optional multi-engine analysis; vendor counts are not ready yet."
         result["analysis_scope"] = (
-            "Static local inspection plus an explicitly consented VirusTotal file submission. "
-            "The provider may retain or share submitted samples; vendor analysis can take time to complete."
+            "Static local inspection plus an explicitly consented external multi-engine file analysis. "
+            "The connected service may retain or share submitted samples; vendor analysis can take time to complete."
         )
         return
     if report["status"] != "Report found":
-        result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; VirusTotal did not return a completed vendor report."
-        result["facts"]["VirusTotal reputation"] = (
-            "No existing hash report returned for this lookup; this request did not upload the file." if report["status"] == "No prior report" else
-            "Not checked — optional API key is not configured." if report["status"] == "Not configured" else
+        result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; no completed multi-engine vendor report is available."
+        result["facts"]["CyberShield multi-engine analysis"] = (
+            "No existing hash report; this request did not upload the file." if report["status"] == "No prior report" else
+            "Not enabled — the optional scanning service is not configured." if report["status"] == "Not configured" else
             f"Lookup {report['status'].lower()}; external reputation is unknown."
         )
         return
@@ -441,29 +458,30 @@ def apply_file_virustotal_result(result, report):
     malicious = stats.get("malicious", 0)
     suspicious = stats.get("suspicious", 0)
     total = sum(stats.values())
-    result["facts"]["VirusTotal detections"] = f"{malicious} malicious / {total} engines; {suspicious} suspicious"
-    result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; see the separate VirusTotal vendor results."
+    undetected = stats.get("undetected", 0)
+    result["facts"]["CyberShield multi-engine results"] = f"{malicious} malicious; {suspicious} suspicious; {undetected} undetected / {total} results"
+    result["facts"]["Antivirus / file reputation"] = "Local antivirus was not run; see CyberShield's connected vendor results."
     result["analysis_scope"] = (
-        "Static local inspection plus an existing VirusTotal report looked up by SHA-256. "
-        "The file bytes were not uploaded or executed; vendor results reflect VirusTotal's last available analysis."
+        "Static local inspection plus the latest connected multi-engine report looked up by SHA-256. "
+        "For this hash lookup, file bytes were not uploaded or executed; vendor results are external provider data."
     )
     if malicious:
         result["risk"] = "Critical" if malicious >= 10 else "High"
-        result["label"] = "VirusTotal reports malicious detections"
-        result["summary"] += f" VirusTotal's existing hash report shows {malicious} malicious and {suspicious} suspicious verdict(s) from {total} engines."
+        result["label"] = "CyberShield detected malicious vendor verdicts"
+        result["summary"] += f" CyberShield's connected multi-engine results show {malicious} malicious and {suspicious} suspicious verdict(s) from {total} engine results."
         result["recommendations"].insert(0, "Do not open or run this file. Isolate it using your organization's approved process and review the provider verdicts.")
     elif suspicious:
         if result["risk"] not in {"High", "Critical"}:
             result["risk"] = "Medium"
-        result["label"] = "VirusTotal reports suspicious detections"
-        result["summary"] += f" VirusTotal's existing hash report shows {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engines."
+        result["label"] = "CyberShield found suspicious vendor verdicts"
+        result["summary"] += f" CyberShield's connected multi-engine results show {suspicious} suspicious verdict(s), with no malicious verdict, from {total} engine results."
     elif total > 0:
-        result["label"] = "No detections reported by VirusTotal"
-        result["summary"] += f" VirusTotal's returned analysis reports no malicious or suspicious detections across {total} engine results. This is not an absolute safety guarantee."
-        result["facts"]["VirusTotal verdict"] = f"No malicious or suspicious detections reported by {total} engine results; not an absolute safety guarantee."
+        result["label"] = "No malicious detections reported"
+        result["summary"] += f" CyberShield's connected multi-engine results report {undetected} undetected and {stats.get('harmless', 0)} harmless results, with no malicious or suspicious verdicts, among {total} engine results. This is a positive result, not an absolute safety guarantee."
+        result["facts"]["CyberShield verdict"] = f"No malicious or suspicious verdicts in the returned results; {undetected} engines reported undetected. Not an absolute safety guarantee."
     else:
-        result["facts"]["VirusTotal verdict"] = "The report returned no engine results; file reputation remains unknown."
-    result["explanation"] += " VirusTotal data is shown separately from CyberShield's local static checks; neither result alone guarantees safety."
+        result["facts"]["CyberShield verdict"] = "No engine results were returned; file reputation remains unknown."
+    result["explanation"] += " Connected vendor data is shown separately from CyberShield's local static checks; neither result alone guarantees safety."
 
 
 WINDOWS_AGENT_EVENT_RULES = {
