@@ -627,7 +627,7 @@ def analyze_file(filename, content):
             ("rich media objects", rb"/RichMedia\b", "Review"),
         )
         for label, pattern, severity in pdf_patterns:
-            matches = len(re.findall(pattern, content, re.IGNORECASE))
+            matches = sum(1 for _ in re.finditer(pattern, content, re.IGNORECASE))
             if matches:
                 indicators.append(f"PDF contains {matches} {label} marker(s); the document was not rendered or executed.")
                 findings.append({"name": f"PDF {label}", "detail": f"{matches} structural marker(s) found.", "severity": severity})
@@ -638,22 +638,46 @@ def analyze_file(filename, content):
 
     # Scan printable strings in both ASCII and UTF-16LE without executing the
     # upload. These heuristics are not a malware signature scan.
-    ascii_strings = b" ".join(re.findall(rb"[\x20-\x7e]{4,}", content)).decode("ascii").lower()
-    wide_strings = b" ".join(re.findall(rb"(?:[\x20-\x7e]\x00){4,}", content))
-    utf16_strings = wide_strings.decode("utf-16le", errors="ignore").lower()
-    content_text = f"{ascii_strings} {utf16_strings}"
+    ascii_string_pattern = re.compile(rb"[\x20-\x7e]{4,}")
+    wide_string_pattern = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
+    printable_string_count = sum(1 for _ in ascii_string_pattern.finditer(content))
     payload_patterns = (
         ("PowerShell download-and-execute chain", re.compile(r"(?:downloadstring|invoke-webrequest|start-bitstransfer)[\s\S]{0,240}(?:invoke-expression|\biex\b)|(?:invoke-expression|\biex\b)[\s\S]{0,240}(?:downloadstring|invoke-webrequest|start-bitstransfer)")),
         ("Shell reverse-connection pattern", re.compile(r"/dev/tcp/|bash\s+-i\s+>&\s*/dev/tcp|nc\s+-e\s+/bin/(?:sh|bash)")),
         ("Python socket-and-command pattern", re.compile(r"socket\.socket[\s\S]{0,500}(?:subprocess|os\.dup2)|(?:subprocess|os\.dup2)[\s\S]{0,500}socket\.socket")),
         ("JavaScript encoded-evaluation pattern", re.compile(r"(?:eval\s*\(\s*atob\s*\(|new\s+function\s*\(\s*atob\s*\()")),
-        ("Windows download-and-execution API combination", re.compile(r"(?=.*(?:urldownloadtofile|internetopenurl|winhttpopenrequest))(?=.*(?:createprocess|shellexecute|winexec))")),
-        ("Windows process-injection API combination", re.compile(r"(?=.*(?:virtualallocex|virtualalloc|virtualprotect))(?=.*(?:writeprocessmemory|createremotethread|queueuserapc))")),
         ("Credential or browser-data access pattern", re.compile(r"(?:credential manager|logonpasswords|lsass|login data|\bcookies\b)[\s\S]{0,180}(?:read|copy|dump|decrypt|query)|(?:read|copy|dump|decrypt|query)[\s\S]{0,180}(?:credential manager|logonpasswords|lsass|login data|\bcookies\b)")),
         ("Persistence or autorun pattern", re.compile(r"(?:currentversion\\run|schtasks\s+/create|new-service|startup folder|systemctl\s+enable|crontab\s+-[el])")),
         ("Encoded command pattern", re.compile(r"(?:-enc(?:odedcommand)?\s+[a-z0-9+/]{32,}={0,2}|frombase64string\s*\(|\bbase64\s+-d\b)")),
     )
-    matched_payload_patterns = [label for label, pattern in payload_patterns if pattern.search(content_text)]
+    matched_payload_patterns = set()
+    download_api_found = False
+    process_api_found = False
+    memory_api_found = False
+    injection_api_found = False
+    chunk_size = 64 * 1024
+    overlap = 1024
+    offset = 0
+    while offset < size:
+        chunk = content[offset:offset + chunk_size]
+        ascii_chunk = " ".join(match.group().decode("ascii").lower() for match in ascii_string_pattern.finditer(chunk))
+        wide_chunk = " ".join(match.group().decode("utf-16le", errors="ignore").lower() for match in wide_string_pattern.finditer(chunk))
+        content_text = f"{ascii_chunk} {wide_chunk}"
+        for label, pattern in payload_patterns:
+            if pattern.search(content_text):
+                matched_payload_patterns.add(label)
+        download_api_found |= any(token in content_text for token in ("urldownloadtofile", "internetopenurl", "winhttpopenrequest"))
+        process_api_found |= any(token in content_text for token in ("createprocess", "shellexecute", "winexec"))
+        memory_api_found |= any(token in content_text for token in ("virtualallocex", "virtualalloc", "virtualprotect"))
+        injection_api_found |= any(token in content_text for token in ("writeprocessmemory", "createremotethread", "queueuserapc"))
+        if offset + chunk_size >= size:
+            break
+        offset += chunk_size - overlap
+    if download_api_found and process_api_found:
+        matched_payload_patterns.add("Windows download-and-execution API combination")
+    if memory_api_found and injection_api_found:
+        matched_payload_patterns.add("Windows process-injection API combination")
+    matched_payload_patterns = sorted(matched_payload_patterns)
     for label in matched_payload_patterns:
         indicators.append(f"Static content check matched a {label}; this can indicate harmful behavior but may also occur in security tests or documentation.")
         findings.append({"name": label, "detail": "A configured static string pattern matched. Strings may be inert documentation or security-test content; this does not confirm behavior or malware.", "severity": "Review"})
@@ -666,7 +690,7 @@ def analyze_file(filename, content):
         findings.append({"name": "High-entropy executable", "detail": "High entropy may reflect packing, encryption, or normal bundled data.", "severity": "Review"})
         review_caution = True
 
-    facts["Printable strings"] = str(len(re.findall(rb"[\x20-\x7e]{4,}", content)))
+    facts["Printable strings"] = str(printable_string_count)
     facts["Static pattern groups matched"] = str(len(matched_payload_patterns))
     facts["Format-specific review"] = "Completed where supported"
     if detected_type == "ZIP archive" and facts.get("Archive entries") == "Unreadable":
