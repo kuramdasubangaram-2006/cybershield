@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#081b3c">
     <meta name="robots" content="index, follow">
     <meta name="google-site-verification" content="1jEUiAjYOIv8Tj-cYZaY_DPRhCqcxl7bM7OWCh_pZZw">
-    <meta name="description" content="CyberShield KB helps security teams review suspicious files, URLs, IP addresses, and system logs with clear findings and downloadable reports.">
+    <meta name="description" content="CyberShield KB helps security teams review suspicious files, URLs, and system logs with clear findings and downloadable reports.">
     <meta property="og:site_name" content="CyberShield KB">
     <meta property="og:title" content="CyberShield KB">
-    <meta property="og:description" content="Review files, URLs, IP addresses, and system logs with CyberShield KB security analysis tools.">
+    <meta property="og:description" content="Review files, URLs, and system logs with CyberShield KB security analysis tools.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://cybershield-kb.onrender.com/">
     <link rel="canonical" href="https://cybershield-kb.onrender.com/">
@@ -38,8 +38,8 @@
             <p class="eyebrow">SECURITY OPERATIONS WORKSPACE</p>
             <h1 id="home-title">CyberShield KB</h1>
             <h2>Security activity, made easier to review.</h2>
-            <p class="public-home-summary">Review suspicious files, URLs, IP addresses, and system logs with focused checks, clear findings, and downloadable reports.</p>
-            <a class="sign-in-button public-home-cta" href="{{ url_for('scan_ip') }}">Start 4 free scans <span aria-hidden="true">→</span></a>
+            <p class="public-home-summary">Review suspicious files, URLs, and system logs with focused checks, clear findings, and downloadable reports.</p>
+            <a class="sign-in-button public-home-cta" href="{{ url_for('scan_url') }}">Start 4 free scans <span aria-hidden="true">→</span></a>
             <p class="public-home-note">Try four scans in this browser session without an account. Create an account or sign in to continue and save your reports.</p>
             <a class="public-home-signin" href="{{ url_for('register') }}">Create account</a>
           </div>
@@ -51,7 +51,7 @@
             </article>
             <article class="public-tool-item">
               <span class="public-tool-icon" aria-hidden="true">↗</span>
-              <div><h3>URL and IP checks</h3><p>Inspect URL structure, limited public page details, and IP address ranges.</p></div>
+              <div><h3>URL Scanner</h3><p>Inspect URL structure and limited public page details.</p></div>
             </article>
             <article class="public-tool-item">
               <span class="public-tool-icon" aria-hidden="true">≋</span>

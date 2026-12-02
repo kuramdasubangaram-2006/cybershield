@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#08111f">
-    <meta name="description" content="CyberShield KB security operations workspace for file, URL, IP, and system-log analysis.">
+    <meta name="description" content="CyberShield KB security operations workspace for file, URL, Windows event, and system-log analysis.">
     <meta property="og:site_name" content="CyberShield KB">
     <link rel="icon" type="image/png" sizes="96x96" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
@@ -33,12 +33,12 @@
           {% else %}
             <a class="side-link" href="{{ url_for('home') }}"><span>⌂</span> Home</a>
           {% endif %}
-          <a class="side-link {% if request.endpoint == 'scan_ip' %}active{% endif %}" href="{{ url_for('scan_ip') }}"><span>⌕</span> IP Detection</a>
           <a class="side-link {% if request.endpoint == 'scan_url' %}active{% endif %}" href="{{ url_for('scan_url') }}"><span>↗</span> URL Scanner</a>
           <a class="side-link {% if request.endpoint == 'analyze_uploaded_file' %}active{% endif %}" href="{{ url_for('analyze_uploaded_file') }}"><span>▤</span> File Analyzer</a>
           <a class="side-link {% if request.endpoint == 'analyze_log_text' %}active{% endif %}" href="{{ url_for('analyze_log_text') }}"><span>≋</span> Log Analysis</a>
           {% if current_user %}
-            <a class="side-link {% if request.endpoint in ['manage_agents', 'agent_dashboard_data'] %}active{% endif %}" href="{{ url_for('manage_agents') }}"><span>⌁</span> Windows Agents</a>
+            <a class="side-link {% if request.endpoint in ['windows_dashboard', 'agent_dashboard_data'] %}active{% endif %}" href="{{ url_for('windows_dashboard') }}"><span>▥</span> Windows dashboard</a>
+            <a class="side-link {% if request.endpoint == 'manage_agents' %}active{% endif %}" href="{{ url_for('manage_agents') }}"><span>⌁</span> Windows agents</a>
             <a class="side-link {% if request.endpoint == 'alerts_history' %}active{% endif %}" href="{{ url_for('alerts_history') }}"><span>◷</span> Alerts &amp; History</a>
             <a class="side-link {% if request.endpoint in ['reports', 'download_report'] %}active{% endif %}" href="{{ url_for('reports') }}"><span>▧</span> Reports</a>
             <a class="side-link {% if request.endpoint == 'change_password' %}active{% endif %}" href="{{ url_for('change_password') }}"><span>⚿</span> Change password</a>

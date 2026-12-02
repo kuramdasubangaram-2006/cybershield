@@ -131,6 +131,18 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
     ]))
     story.append(summary)
 
+    if scan["module"] == "URL Scanner" and details.get("external_reputation_url"):
+        story.append(Paragraph(
+            f'Optional external lookup: <link href="{escape(details["external_reputation_url"])}" color="#087d91">Open VirusTotal URL report</link>. CyberShield did not query or verify this external verdict.',
+            small_style,
+        ))
+    elif scan["module"] == "File Analyzer" and details.get("sha256"):
+        digest = escape(str(details["sha256"]))
+        story.append(Paragraph(
+            f'Optional external hash lookup: <link href="https://www.virustotal.com/gui/file/{digest}" color="#087d91">Open VirusTotal file report</link>. The file was not uploaded by CyberShield.',
+            small_style,
+        ))
+
     if details.get("explanation"):
         add_section("Detailed explanation", [details["explanation"]])
     if details.get("site_explanation"):
@@ -207,7 +219,48 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
                 value = finding.get(key)
                 if value and value != "Not provided":
                     story.append(Paragraph(f"<b>{label}:</b> {escape(_pdf_text(value)).replace(chr(10), '<br/>')}", small_style))
-    if details.get("log_events"):
+    if details.get("log_events") and scan["module"] == "Log Analysis":
+        events = details["log_events"]
+        story.append(Paragraph("Log findings summary", heading_style))
+        story.append(paragraph(f"{len(events)} parsed event(s). The table summarizes recognized fields; missing values are not inferred.", small_style))
+        if details.get("log_severity_counts"):
+            story.append(_severity_summary_chart(details["log_severity_counts"]))
+        rows = [[paragraph(label, small_style) for label in ("Time / line", "Event", "Severity", "Source", "Destination", "Protocol", "CVE / CVSS")]]
+        for event in events[:250]:
+            source = str(event.get("source_ip", "Not present"))
+            if event.get("source_port") not in (None, "Not present"):
+                source += f":{event['source_port']}"
+            destination = str(event.get("destination_ip", "Not present"))
+            if event.get("destination_port") not in (None, "Not present"):
+                destination += f":{event['destination_port']}"
+            cve_cvss = ", ".join(event.get("cves", [])) or "—"
+            cvss = event.get("cvss_as_reported")
+            if cvss in (None, "Not present"):
+                cvss = event.get("cvss_base_calculated")
+            if cvss not in (None, "Not calculated", "Not present"):
+                cve_cvss += f" / {cvss}"
+            rows.append([
+                paragraph(f"{event.get('timestamp', '—')}<br/>Line {event.get('line', '—')}", small_style),
+                paragraph(event.get("event", "Event"), small_style),
+                paragraph(event.get("severity", "Not specified"), small_style),
+                paragraph(source, small_style), paragraph(destination, small_style),
+                paragraph(event.get("protocol", "—"), small_style), paragraph(cve_cvss, small_style),
+            ])
+        concise_table = Table(rows, colWidths=[29 * mm, 33 * mm, 17 * mm, 27 * mm, 27 * mm, 17 * mm, 25 * mm], repeatRows=1, hAlign="LEFT")
+        concise_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e2f2f5")),
+            ("BOX", (0, 0), (-1, -1), 0.45, colors.HexColor("#cbd9df")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d8e3e8")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        story.append(concise_table)
+        if len(events) > 250:
+            story.append(paragraph(f"Showing the first 250 of {len(events)} parsed events in this PDF. The source text was not retained.", small_style))
+        story.append(paragraph("CVE/CVSS values appear only when present in the submitted data; they are not independently validated. Log activity does not itself establish a CVE vulnerability.", small_style))
+
+    if details.get("log_events") and scan["module"] != "Log Analysis":
         events = details["log_events"]
         if details.get("log_severity_counts"):
             story.append(KeepTogether([
@@ -307,7 +360,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
                 )
             for label, url in source_links:
                 story.append(Paragraph(f'- <link href="{escape(url)}" color="#087d91">{escape(label)}</link>', small_style))
-    elif scan["module"] == "Log Analysis":
+    elif scan["module"] == "Log Analysis" and not details.get("log_events"):
         add_section("Log detail availability", [
             "Line-level data is not available for this earlier scan because the original log text was not retained. Rerun the analysis to generate the expanded event report."
         ])

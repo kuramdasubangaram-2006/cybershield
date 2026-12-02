@@ -14,7 +14,7 @@
 
   {% include "dashboard_analytics.html" %}
 
-  {% include "endpoint_monitoring.html" %}
+  <section class="content-panel"><div class="panel-heading"><div><h3>Windows monitoring</h3><p>Review live Windows agent telemetry on its dedicated dashboard.</p></div><a class="primary-link" href="{{ url_for('windows_dashboard') }}">Open Windows dashboard <span aria-hidden="true">→</span></a></div></section>
 
   <section class="content-panel">
     <div class="panel-heading"><div><h3>Recent workspace activity</h3><p>Scan records from all user accounts</p></div><span class="panel-tag">ADMIN VIEW</span></div>
@@ -30,10 +30,9 @@
   <section class="content-panel next-panel">
       <div class="panel-heading"><div><h3>Available analysis tools</h3><p>Open any tool from the workspace navigation.</p></div></div>
     <div class="module-preview-grid">
-      <div class="module-preview"><span>01</span><strong>IP Detection</strong><small>Address format and range checks</small></div>
-      <div class="module-preview"><span>02</span><strong>URL Scanner</strong><small>URL structure and limited page details</small></div>
-      <div class="module-preview"><span>03</span><strong>File Analyzer</strong><small>File metadata and static pattern checks</small></div>
-      <div class="module-preview"><span>04</span><strong>Log Analysis</strong><small>Common events and login patterns</small></div>
+      <div class="module-preview"><span>01</span><strong>URL Scanner</strong><small>URL structure and limited page details</small></div>
+      <div class="module-preview"><span>02</span><strong>File Analyzer</strong><small>File metadata and static pattern checks</small></div>
+      <div class="module-preview"><span>03</span><strong>Log Analysis</strong><small>Common events and login patterns</small></div>
     </div>
   </section>
 {% endblock %}

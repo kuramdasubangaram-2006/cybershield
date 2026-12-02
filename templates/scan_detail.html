@@ -22,6 +22,8 @@
     <div class="panel-heading"><div><h3>What was reviewed</h3><p>{{ scan.created_at|ist_datetime }} IST</p></div></div>
     <p class="result-target">{{ scan.target }}</p>
     <p class="result-summary">{{ scan.summary }}</p>
+    {% if scan.module == 'File Analyzer' and details.sha256 %}<p class="scanner-privacy-note">Optional: <a href="https://www.virustotal.com/gui/file/{{ details.sha256 }}" target="_blank" rel="noopener noreferrer">check this SHA-256 on VirusTotal</a>. CyberShield does not upload the file or claim that provider's verdict as its own.</p>{% endif %}
+    {% if scan.module == 'URL Scanner' and details.external_reputation_url %}<p class="scanner-privacy-note">Optional: <a href="{{ details.external_reputation_url }}" target="_blank" rel="noopener noreferrer">open the URL report on VirusTotal</a>. CyberShield did not query or verify that service's verdict.</p>{% endif %}
     {% if details.analysis_scope and scan.module == 'Log Analysis' %}<details class="report-more"><summary>Analysis limits</summary><p class="role-note left-note">Local text-pattern review only. CVE, product, and scanner findings are not independently verified; no external reputation lookup was performed.</p></details>{% endif %}
     <div class="indicator-block detail-explanation"><h4>Detailed explanation</h4><p>{{ details.explanation or "Detailed findings are not available for this older scan. New scans include the checks and recommendations." }}</p></div>
     <p class="role-note left-note">
@@ -75,6 +77,13 @@
 
   {% if details.log_events %}
     <section class="content-panel">
+      <div class="panel-heading"><div><h3>Log findings summary</h3><p>{{ details.log_events|length }} parsed event(s); fields below come from the supplied log data.</p></div></div>
+      <div class="table-responsive"><table class="table table-sm align-middle log-events-table"><thead><tr><th>Time / line</th><th>Event</th><th>Severity</th><th>Source</th><th>Destination</th><th>Protocol</th><th>CVE / CVSS</th></tr></thead><tbody>
+      {% for event in details.log_events %}<tr><td>{{ event.timestamp }}<br><small>Line {{ event.line }}</small></td><td>{{ event.event }}</td><td>{{ event.severity }}</td><td><code>{{ event.source_ip }}{% if event.source_port != 'Not present' %}:{{ event.source_port }}{% endif %}</code>{% if event.other_ips %}<br><small>Unattributed: {{ event.other_ips|join(', ') }}</small>{% endif %}</td><td><code>{{ event.destination_ip }}{% if event.destination_port != 'Not present' %}:{{ event.destination_port }}{% endif %}</code></td><td>{{ event.protocol }}</td><td>{% if event.cves %}{{ event.cves|join(', ') }}{% else %}—{% endif %}{% if event.cvss_as_reported != 'Not present' %}<br>CVSS {{ event.cvss_as_reported }}{% elif event.cvss_base_calculated != 'Not calculated' %}<br>CVSS {{ event.cvss_base_calculated }}{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div>
+      <p class="scanner-privacy-note">CVE/CVSS values are not independently validated. No value is inferred where the supplied log has none.</p>
+    </section>
+    {% if false %}<section class="content-panel">
       <div class="panel-heading"><div><h3>Parsed log events and network details</h3><p>Every non-empty input line is included. Unlabelled addresses are not guessed as source or destination. CVSS describes vulnerability severity, not the overall log activity risk.</p></div></div>
       {% if details.log_severity_counts %}
         <div class="indicator-block"><h4>Log severity distribution</h4><p>Counts use the severity labels present in each log line. “Unclassified” means no recognized severity label was provided.</p>

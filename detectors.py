@@ -531,12 +531,11 @@ def analyze_file(filename, content):
         indicators.append("The file extension does not match the recognized file signature.")
     if len(PurePath(name).suffixes) > 1 and suffix in {".exe", ".scr", ".bat", ".cmd", ".js", ".vbs"}:
         indicators.append("The filename has multiple extensions ending in an executable or script type.")
-        findings.append({"name": "Multiple file extensions", "detail": "The filename has more than one suffix and ends in an executable/script type.", "severity": "High"})
-        confirmed_warning = True
-    if expected_type and expected_type != detected_type:
-        findings.append({"name": "Extension/signature mismatch", "detail": f"Name ends in {suffix}; the recognized signature is {detected_type}.", "severity": "High" if expected_type in executable_types or detected_type in executable_types else "Review"})
+        findings.append({"name": "Multiple file extensions", "detail": "The filename has more than one suffix and ends in an executable/script type. This naming pattern can be used deceptively, but it does not prove malicious behavior.", "severity": "Review"})
         review_caution = True
-        confirmed_warning = expected_type in executable_types or detected_type in executable_types
+    if expected_type and expected_type != detected_type:
+        findings.append({"name": "Extension/signature mismatch", "detail": f"Name ends in {suffix}; the recognized signature is {detected_type}. A mismatch needs review but does not prove malware.", "severity": "Review"})
+        review_caution = True
 
     if detected_type == "Windows executable":
         if len(content) >= 64:
@@ -548,6 +547,44 @@ def analyze_file(filename, content):
                 facts["PE header"] = "Valid PE signature"
                 facts["PE architecture"] = architectures.get(machine, f"Unknown (0x{machine:04x})")
                 facts["PE section count"] = str(section_count)
+                optional_size = int.from_bytes(content[pe_offset + 20:pe_offset + 22], "little")
+                section_table = pe_offset + 24 + optional_size
+                if section_count <= 96 and section_table + section_count * 40 <= len(content):
+                    section_names = []
+                    executable_writable = []
+                    raw_ends = []
+                    malformed_sections = 0
+                    for section_index in range(section_count):
+                        offset = section_table + section_index * 40
+                        section_name = content[offset:offset + 8].split(b"\0", 1)[0].decode("ascii", errors="replace").strip() or "(unnamed)"
+                        raw_size = int.from_bytes(content[offset + 16:offset + 20], "little")
+                        raw_pointer = int.from_bytes(content[offset + 20:offset + 24], "little")
+                        characteristics = int.from_bytes(content[offset + 36:offset + 40], "little")
+                        section_names.append(section_name)
+                        if raw_size and raw_pointer + raw_size <= len(content):
+                            raw_ends.append(raw_pointer + raw_size)
+                        elif raw_size:
+                            malformed_sections += 1
+                        if characteristics & 0x20000000 and characteristics & 0x80000000:
+                            executable_writable.append(section_name)
+                    facts["PE section names"] = ", ".join(section_names[:16]) or "None"
+                    facts["PE executable-and-writable sections"] = ", ".join(executable_writable) or "None"
+                    facts["PE section data bounds"] = "All inspected ranges fit" if not malformed_sections else f"{malformed_sections} section range(s) extend beyond file size"
+                    if malformed_sections:
+                        indicators.append("One or more PE section data ranges extend beyond the file length; the executable may be truncated or malformed.")
+                        findings.append({"name": "PE section bounds", "detail": f"{malformed_sections} raw section range(s) are outside the file.", "severity": "Review"})
+                        review_caution = True
+                    if executable_writable:
+                        indicators.append("One or more PE sections are marked both executable and writable; this is a review indicator, not proof of malicious behavior.")
+                        findings.append({"name": "Executable writable PE section", "detail": ", ".join(executable_writable[:8]), "severity": "Review"})
+                        review_caution = True
+                    last_raw_end = max(raw_ends, default=0)
+                    overlay_size = max(0, len(content) - last_raw_end) if raw_ends else 0
+                    facts["PE trailing data after sections"] = f"{overlay_size} bytes" if overlay_size else "None detected"
+                    facts["Authenticode signature"] = "Not verified by this local static check"
+                else:
+                    facts["PE section table"] = "Not fully available within the uploaded file"
+                    review_caution = True
                 if section_count == 0 or section_count > 96:
                     indicators.append("Executable has an unusual PE section count; review with trusted endpoint-security software.")
                     review_caution = True
@@ -565,7 +602,7 @@ def analyze_file(filename, content):
         indicators.extend(zip_indicators)
         findings.extend(zip_findings)
         review_caution = review_caution or bool(zip_cautions) or bool(zip_findings)
-        confirmed_warning = confirmed_warning or any(item["severity"] == "High" for item in zip_findings)
+        confirmed_warning = any(item.get("name") == "Unsafe archive paths" for item in zip_findings)
         if document_type:
             detected_type = document_type
             facts["Detected type"] = detected_type
@@ -585,7 +622,7 @@ def analyze_file(filename, content):
         pdf_patterns = (
             ("JavaScript actions", rb"/(?:JavaScript|JS)\b", "Review"),
             ("automatic open actions", rb"/OpenAction\b", "Review"),
-            ("launch actions", rb"/Launch\b", "High"),
+            ("launch actions", rb"/Launch\b", "Review"),
             ("embedded files", rb"/EmbeddedFile\b", "Review"),
             ("rich media objects", rb"/RichMedia\b", "Review"),
         )
@@ -595,7 +632,6 @@ def analyze_file(filename, content):
                 indicators.append(f"PDF contains {matches} {label} marker(s); the document was not rendered or executed.")
                 findings.append({"name": f"PDF {label}", "detail": f"{matches} structural marker(s) found.", "severity": severity})
                 review_caution = True
-                confirmed_warning = confirmed_warning or severity == "High"
         if not content.rstrip().endswith(b"%%EOF"):
             indicators.append("PDF end marker is missing or not at the end; the file may be incomplete or have trailing data.")
             review_caution = True
@@ -620,8 +656,8 @@ def analyze_file(filename, content):
     matched_payload_patterns = [label for label, pattern in payload_patterns if pattern.search(content_text)]
     for label in matched_payload_patterns:
         indicators.append(f"Static content check matched a {label}; this can indicate harmful behavior but may also occur in security tests or documentation.")
-        findings.append({"name": label, "detail": "A configured static string pattern matched. This can be a false positive and does not confirm malicious behavior.", "severity": "High"})
-    confirmed_warning = confirmed_warning or bool(matched_payload_patterns)
+        findings.append({"name": label, "detail": "A configured static string pattern matched. Strings may be inert documentation or security-test content; this does not confirm behavior or malware.", "severity": "Review"})
+        review_caution = True
 
     entropy = _file_entropy(content)
     facts["Byte entropy"] = f"{entropy:.2f} bits/byte (context only)"
@@ -641,12 +677,15 @@ def analyze_file(filename, content):
     if not indicators:
         indicators.append("No configured static warning matched; this is not proof that the file is safe.")
 
-    caution = review_caution or confirmed_warning or any("executable" in item.lower() or "script" in item.lower() or "does not match" in item.lower() for item in indicators)
+    caution = review_caution or any("executable" in item.lower() or "script" in item.lower() or "does not match" in item.lower() for item in indicators)
     strong_caution = any("multiple extensions" in item.lower() for item in indicators) or (
         expected_type and expected_type != detected_type
         and (expected_type in executable_types or detected_type in executable_types)
     )
-    risk = "High" if strong_caution or confirmed_warning else "Low" if caution else "Normal"
+    # Local string/format heuristics are not an antivirus verdict. Only a
+    # directly confirmed unsafe archive path remains High; heuristic matches
+    # can request review but cannot produce High/Critical risk on their own.
+    risk = "High" if confirmed_warning else "Low" if caution else "Normal"
     recommendations = (
         ["Do not run this file. Verify where it came from and check it with trusted endpoint-security software."]
         if caution or matched_payload_patterns else
@@ -665,7 +704,7 @@ def analyze_file(filename, content):
     else:
         explanation = "The short signature check did not find a configured executable or extension mismatch warning. CyberShield did not inspect all file contents or run antivirus checks; archives and document internals may not have been examined."
     return {
-        "label": "Potential payload pattern found" if matched_payload_patterns else "File needs review" if caution else "Basic file checks — no warning found",
+        "label": "Static content pattern needs review" if matched_payload_patterns else "File needs review" if caution else "Basic checks — no configured warning",
         "risk": risk,
         "summary": f"Static review checked file metadata, SHA-256, signature, printable strings, and supported format-specific structure. {len(findings)} detailed indicator(s) were recorded; no antivirus or live reputation scan was performed.",
         "indicators": indicators,
@@ -673,7 +712,7 @@ def analyze_file(filename, content):
         "recommendations": recommendations,
         "facts": facts,
         "findings": findings,
-        "analysis_scope": "Static local review only; no code execution or disk extraction. No antivirus engine or live reputation lookup was used.",
+        "analysis_scope": "Static local review only; no code execution or disk extraction. No antivirus engine or live reputation lookup was used. The EMBER 2018 byte-histogram research baseline was evaluated but not activated: internal held-out ROC AUC was 0.680 and recall was 0.33% at a 0.20% false-positive rate. This result therefore uses static indicators only; no malware verdict is produced.",
         "target": name,
         "file_type": detected_type,
         "size": size,

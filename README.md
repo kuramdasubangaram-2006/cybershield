@@ -7,7 +7,6 @@ CyberShield is a Flask web app for basic security checks, account management, an
 - Admin and User accounts. Admins can review all accounts and scans; users can view only their own scans.
 - Users can hide scans from their own account history while Admins retain visibility until the 24-hour expiry or Admin deletion. Admins can separately clear all User scans or all Admin scans.
 - Users can change their password; Admins can set a temporary password for User accounts.
-- IP address format and address-range checks.
 - URL structure checks plus a bounded, read-only request for public page metadata. The scanner does not run page scripts, submit forms, crawl links, or download linked files.
 - File metadata and signature checks performed in memory.
 - Basic keyword checks for pasted log text.
@@ -19,7 +18,7 @@ CyberShield is a Flask web app for basic security checks, account management, an
 - Users and Admins can reset a forgotten password using a one-time email code; the code expires after 10 minutes and allows at most five attempts.
 - Risk labels are Normal, Low, High, and Critical. Critical is reserved for strong confirmed evidence and is not currently assigned by local-only checks.
 
-These tools provide basic local indicators. They do not perform live threat-intelligence lookups, antivirus scans, or a complete security analysis. `Normal` means only that these limited checks found no warning; it does not confirm that an item is safe.
+These tools provide basic local indicators. They do not perform live threat-intelligence lookups, antivirus scans, or a complete security analysis. `Normal` means only that these limited checks found no warning; it does not confirm that an item is safe. A reproducible EMBER 2018 byte-histogram research baseline is included under `scripts/`, but it is not enabled in file verdicts because its held-out evaluation did not meet the activation gate. Static heuristic matches are review indicators, not malware confirmations.
 
 ## Technology
 
@@ -65,7 +64,7 @@ To deploy updates, push changes to `master`. Render syncs the Blueprint and rede
 - Responses include browser security headers, and signed-in pages are marked not to be cached.
 - Uploaded files are checked in memory and are not saved or executed. Their name, hash, type, size, and findings are stored in account history. Pasted log text is not stored; only summarized counts and findings are saved.
 - URL scans contact the submitted public site and may be recorded by that site. Only selected response metadata is stored; the fetched page body is not retained.
-- `.env`, `.venv/`, and `instance/` are excluded from Git.
+- `.env`, virtual environments, temporary EMBER training data, and `instance/` are excluded from Git.
 
 ## Configuration
 

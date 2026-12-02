@@ -1,5 +1,7 @@
 .env
 .venv/
+.venv-ml/
+tmp/ember2018/
 __pycache__/
 *.py[cod]
 instance/

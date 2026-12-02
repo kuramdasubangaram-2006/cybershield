@@ -103,6 +103,20 @@
       {% endif %}
       {% if result.log_events %}
         <div class="indicator-block">
+          <h4>Log findings summary</h4>
+          <p>{{ result.log_events|length }} parsed event(s). Severity and network fields below are taken from the submitted text; missing values stay unassigned.</p>
+          <div class="table-responsive"><table class="table table-sm align-middle log-events-table"><thead><tr><th>Time / line</th><th>Event</th><th>Severity</th><th>Source</th><th>Destination</th><th>Protocol</th><th>CVE / CVSS</th></tr></thead><tbody>
+          {% for event in result.log_events %}<tr>
+            <td>{{ event.timestamp }}<br><small>Line {{ event.line }}</small></td><td>{{ event.event }}</td><td>{{ event.severity }}</td>
+            <td><code>{{ event.source_ip }}{% if event.source_port != 'Not present' %}:{{ event.source_port }}{% endif %}</code>{% if event.other_ips %}<br><small>Unattributed: {{ event.other_ips|join(', ') }}</small>{% endif %}</td>
+            <td><code>{{ event.destination_ip }}{% if event.destination_port != 'Not present' %}:{{ event.destination_port }}{% endif %}</code></td><td>{{ event.protocol }}</td>
+            <td>{% if event.cves %}{{ event.cves|join(', ') }}{% else %}—{% endif %}{% if event.cvss_as_reported != 'Not present' %}<br>CVSS {{ event.cvss_as_reported }}{% elif event.cvss_base_calculated != 'Not calculated' %}<br>CVSS {{ event.cvss_base_calculated }}{% endif %}</td>
+          </tr>{% endfor %}</tbody></table></div>
+          <p class="scanner-privacy-note">CVE/CVSS values are shown only when present in the supplied text. This log review does not validate them against a vulnerability database.</p>
+        </div>
+      {% endif %}
+      {% if false and result.log_events %}
+        <div class="indicator-block">
           <h4>Parsed log events and network details</h4>
           <p>All non-empty input lines are included. “Not present” means a field was not recognized in that line; unlabelled addresses are kept separate instead of guessed as source or destination. CVSS describes vulnerability severity, separate from the log activity risk label.</p>
           <div class="table-responsive">

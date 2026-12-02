@@ -15,6 +15,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const statsWrap = panel.querySelector("[data-agent-stats-wrap]");
   const statsBody = panel.querySelector("[data-agent-stats]");
   const statsHeading = panel.querySelector("[data-agent-stats-heading]");
+  const donut = panel.querySelector("[data-severity-donut]");
+  const severityTotal = panel.querySelector("[data-severity-total]");
+  const severityLegend = panel.querySelector("[data-severity-legend]");
+  const volumeChart = panel.querySelector("[data-volume-chart]");
   let activeFilter = "";
   const rangeLabels = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", all: "all available events" };
 
@@ -103,6 +107,57 @@ document.addEventListener("DOMContentLoaded", () => {
     statsBody.replaceChildren(...rows);
   };
 
+  const renderCharts = (events) => {
+    const labels = ["Critical", "High", "Medium", "Low", "Info", "Unclassified"];
+    const colors = { Critical: "#ff4d79", High: "#ff9b4a", Medium: "#ffd166", Low: "#36c9b0", Info: "#45b8ff", Unclassified: "#7589a7" };
+    const counts = Object.fromEntries(labels.map((label) => [label, 0]));
+    events.forEach((event) => {
+      const level = String(event.alert_level || "").toLowerCase();
+      const matched = labels.find((label) => label.toLowerCase() === level);
+      counts[matched || "Unclassified"] += 1;
+    });
+    const total = events.length;
+    severityTotal.textContent = String(total);
+    if (total) {
+      let cursor = 0;
+      const stops = labels.map((label) => {
+        const start = cursor;
+        cursor += counts[label] * 100 / total;
+        return `${colors[label]} ${start}% ${cursor}%`;
+      });
+      donut.style.background = `conic-gradient(${stops.join(",")})`;
+    } else donut.style.background = "conic-gradient(#233b58 0 100%)";
+    severityLegend.replaceChildren(...labels.map((label) => {
+      const item = document.createElement("li");
+      const dot = document.createElement("i");
+      dot.style.background = colors[label];
+      const name = document.createElement("span");
+      name.textContent = label;
+      const value = document.createElement("strong");
+      value.textContent = String(counts[label]);
+      item.append(dot, name, value);
+      return item;
+    }));
+
+    const slots = 8;
+    const buckets = Array(slots).fill(0);
+    const now = Date.now();
+    const rangeMs = ({ "1h": 3600000, "24h": 86400000, "7d": 604800000 })[rangeSelect.value];
+    if (rangeMs) events.forEach((event) => {
+      const time = new Date(event.event_time).getTime();
+      if (Number.isFinite(time) && time <= now && time >= now - rangeMs) {
+        const index = Math.min(slots - 1, Math.floor(((time - (now - rangeMs)) / rangeMs) * slots));
+        buckets[index] += 1;
+      }
+    });
+    const max = Math.max(1, ...buckets);
+    const bars = buckets.map((count, index) => {
+      const height = Math.max(3, count / max * 100);
+      return `<div class="agent-volume-slot" title="${count} event(s)"><span style="height:${height}%"></span><small>${index + 1}</small></div>`;
+    }).join("");
+    volumeChart.innerHTML = `<div class="agent-volume-bars">${bars}</div><div class="agent-volume-axis"><span>Earlier</span><span>Now</span></div><small class="agent-chart-note">${total ? `Using ${total} matching event(s) returned by the selected filter; feed shows up to 100.` : "No matching event timestamps to chart."}</small>`;
+  };
+
   const refresh = async () => {
     try {
       const url = new URL(panel.dataset.apiUrl, window.location.href);
@@ -114,6 +169,7 @@ document.addEventListener("DOMContentLoaded", () => {
       onlineValue.textContent = data.online;
       connectedValue.textContent = data.connected;
       alertValue.textContent = data.alerts_24h;
+      renderCharts(Array.isArray(data.events) ? data.events : []);
       if (Array.isArray(data.stats)) renderStats(data.stats, data.stats_field);
       else renderEvents(Array.isArray(data.events) ? data.events : [], data.display_fields);
       status.textContent = data.connected === 0

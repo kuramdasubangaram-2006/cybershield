@@ -1,0 +1,9 @@
+{% extends "dashboard_base.html" %}
+{% set page_title = "Windows dashboard" %}
+{% block content %}
+  <section class="welcome-row">
+    <div><p class="eyebrow">ENDPOINT SECURITY OPERATIONS</p><h2>Windows monitoring</h2><p>Live event activity from your connected Windows agents.</p></div>
+    <a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a>
+  </section>
+  {% include "endpoint_monitoring.html" %}
+{% endblock %}

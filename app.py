@@ -1,6 +1,7 @@
 """CyberShield's Flask application entry point."""
 
 from functools import wraps
+import base64
 import csv
 import hashlib
 import hmac
@@ -40,7 +41,7 @@ except ImportError as exc:  # Keep local startup usable until dependencies are i
     _OAUTH_IMPORT_ERROR = str(exc)
 
 from database import INTEGRITY_ERRORS, close_db, get_db, init_db
-from detectors import analyze_file, analyze_ip, analyze_logs, analyze_nessus_report, analyze_url
+from detectors import analyze_file, analyze_logs, analyze_nessus_report, analyze_url
 from site_inspector import inspect_public_site
 from pdf_reports import build_agent_events_pdf, build_scan_pdf
 
@@ -222,6 +223,7 @@ def persisted_analysis_details(result):
     """Keep derived findings only; never persist uploaded bytes or pasted log text."""
     allowed = {
         "label", "explanation", "site_explanation", "redirect_chain", "social_links", "social_links_truncated", "social_links_checked", "social_links_incomplete", "indicators", "recommendations",
+        "external_reputation_url",
         "facts", "line_count", "counts", "event_categories", "log_events",
         "log_severity_counts", "cvss_severity_counts", "cvss_unscored_count",
         "nessus_report_name", "nessus_findings", "nessus_counts", "nessus_total_items",
@@ -232,6 +234,8 @@ def persisted_analysis_details(result):
 
 def analyze_url_live(value):
     result = analyze_url(value)
+    url_id = base64.urlsafe_b64encode(value.strip().encode("utf-8")).decode("ascii").rstrip("=")
+    result["external_reputation_url"] = f"https://www.virustotal.com/gui/url/{url_id}"
     result["facts"]["Threat reputation"] = "Not queried — no live threat-intelligence provider is connected."
     result["facts"]["CVSS Base score"] = "Not applicable — this check does not identify CVE-based software vulnerabilities."
     try:
@@ -622,7 +626,7 @@ def create_app():
             return redirect(url_for("setup"))
         user = get_current_user()
         if user is None:
-            return redirect(url_for("scan_ip"))
+            return redirect(url_for("scan_url"))
         return redirect(url_for("dashboard"))
 
     @app.get("/auth/google")
@@ -1052,6 +1056,11 @@ def create_app():
             new_agent_token=new_agent_token,
         )
 
+    @app.get("/account/windows-dashboard")
+    @login_required
+    def windows_dashboard():
+        return render_template("windows_dashboard.html", page_title="Windows dashboard")
+
     @app.post("/account/agents/<int:agent_id>/revoke")
     @login_required
     def revoke_agent(agent_id):
@@ -1448,14 +1457,9 @@ def create_app():
         return jsonify({"accepted": accepted, "alerts_created": alerts_created})
 
     @app.route("/tools/ip", methods=["GET", "POST"])
-    @scan_access
     def scan_ip():
-        return run_scan_page(
-            module="IP Detection",
-            page_title="IP Detection",
-            description="Check address type and basic network indicators locally.",
-            analyzer=analyze_ip,
-        )
+        # Preserve old bookmarks while removing the IP analysis feature.
+        return redirect(url_for("scan_url"), code=302)
 
     @app.route("/tools/url", methods=["GET", "POST"])
     @scan_access
