@@ -780,6 +780,10 @@ def analyze_logs(value):
     destination_port_pattern = re.compile(r"(?i)(?:destination(?:[_ .]port)?|dest_port|dst_port|dport|dpt)\s*[:=]\s*['\"]?(\d{1,5})")
     protocol_pattern = re.compile(r"(?i)(?:protocol|proto|network\.transport)\s*[=:]\s*['\"]?([a-z0-9_-]{1,20})")
     severity_pattern = re.compile(r"(?i)(?:severity|level|loglevel)\s*[=:]\s*['\"]?(debug|info|notice|warning|warn|error|err|critical|crit|alert|emergency|fatal|low|medium|moderate|high)\b")
+    event_id_pattern = re.compile(
+        r"(?i)(?:\b(?:event[_ .-]?id|eventid|event\.code|winlog\.event_id)\b\s*[:=#]?\s*|"
+        r"<(?:[a-z0-9_-]+:)?EventID\b[^>]*>\s*)(\d{1,10})\b"
+    )
     cve_pattern = re.compile(r"(?i)\bCVE-\d{4}-\d{4,}\b")
     cvss_score_pattern = re.compile(r"(?i)\bCVSS(?:\s*(?:v|version)?\s*\d(?:\.\d)?)?\s*(?:base\s*)?(?:score\s*)?[:=]\s*(10(?:\.0)?|[0-9](?:\.\d)?)\b")
     cvss_vector_pattern = re.compile(r"(?i)\bCVSS:\d\.\d/[A-Z0-9:/]+")
@@ -884,6 +888,16 @@ def analyze_logs(value):
         destination_port = port_value(destination_port_pattern) or structured_port({"destination.port", "destination_port", "dest.port", "dest_port", "dst.port", "dst_port", "dport", "dpt"})
         protocol_value = _log_field_value(parsed_fields, {"protocol", "proto", "network.transport", "transport"})
         severity_value = _log_field_value(parsed_fields, {"severity", "level", "log.level", "event.severity"})
+        event_id_value = _log_field_value(
+            parsed_fields,
+            {"event.id", "event_id", "eventid", "winlog.event_id", "event.code", "event.code_id", "event_code", "eventcode"},
+        )
+        if event_id_value is None:
+            event_id_match = event_id_pattern.search(line)
+            event_id_value = event_id_match.group(1) if event_id_match else None
+        event_id = str(event_id_value).strip() if event_id_value is not None else ""
+        if not re.fullmatch(r"\d{1,10}", event_id):
+            event_id = "Not present"
 
         parsed_timestamp = None
         timestamp_status = "Not present"
@@ -1008,6 +1022,7 @@ def analyze_logs(value):
             "line": line_number,
             "timestamp": parsed_timestamp or "Not present",
             "timestamp_status": timestamp_status,
+            "event_id": event_id,
             "event": event_name,
                 "severity": event_severity,
             "source_ip": source or "Not present",

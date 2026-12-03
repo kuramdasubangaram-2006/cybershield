@@ -399,7 +399,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             else:
                 cvss_details = "No CVSS supplied"
             event_rows = [
-                [paragraph(f"Line {event.get('line', '?')} | {event.get('timestamp', 'Not present')} | {event.get('timestamp_status', 'Timestamp not validated')}", small_style), paragraph(str(event.get("severity", "Not specified")), small_style)],
+                [paragraph(f"Line {event.get('line', '?')} | {event.get('timestamp', 'Not present')} | {event.get('timestamp_status', 'Timestamp not validated')}", small_style), paragraph(f"Event ID: {event.get('event_id', 'Not present')} | Severity: {event.get('severity', 'Not specified')}", small_style)],
                 [paragraph(f"Event: {event.get('event', 'Event')}", body_style), ""],
                 [paragraph(f"Source: {source}", small_style), paragraph(f"Destination: {destination}", small_style)],
                 [paragraph(f"Protocol: {event.get('protocol', 'Not present')}", small_style), paragraph(f"Other IPs: {other_ips}", small_style)],
