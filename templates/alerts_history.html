@@ -37,11 +37,7 @@
         </div>
       {% endif %}
     </div>
-    {% if not admin_view %}
-      <p class="role-note left-note history-retention-note">Your scans are automatically deleted after 24 hours. Clearing them here hides them from your account; Admins can still view them until expiry or Admin deletion.</p>
-    {% else %}
-      <p class="role-note left-note history-retention-note">User-cleared scans remain visible here until they expire after 24 hours or an Admin clears them. Use the separate controls above to permanently delete User or Admin scan history.</p>
-    {% endif %}
+    <p class="role-note left-note history-retention-note">Scan reports, alerts/history, and Windows event records are automatically deleted 24 hours after they are created. Admin audit activity is retained separately.</p>
     {% if scans %}
       <div class="table-responsive"><table class="data-table"><thead><tr>{% if admin_view %}<th>User</th><th>User visibility</th>{% endif %}<th>Module</th><th>Target</th><th>Risk</th><th>Time (IST)</th><th>View</th></tr></thead><tbody>
         {% for scan in scans %}<tr>{% if admin_view %}<td>{{ scan.email }}</td><td>{% if scan.user_hidden_at %}Hidden from User{% else %}Visible to User{% endif %}</td>{% endif %}<td>{{ scan.module }}</td><td>{{ scan.target }}</td><td><span class="risk-pill risk-{{ scan.risk|risk_level|lower }}">{{ scan.risk|risk_level }}</span></td><td>{{ scan.created_at|ist_datetime }}</td><td><a class="detail-view-button" href="{{ url_for('scan_detail', scan_id=scan.id) }}">View</a></td></tr>{% endfor %}

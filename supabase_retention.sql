@@ -1,18 +1,27 @@
 -- Run this once in the CyberShield Supabase SQL Editor.
--- Every five minutes, delete scan history older than 24 hours for User accounts.
--- Admin account scans are kept until an Admin clears them manually.
+-- Every five minutes, remove scan reports/history and Windows endpoint event
+-- records (including event-based alerts) once they are older than 24 hours.
+-- Admin audit activity is retained separately.
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 
-SELECT cron.schedule(
+SELECT cron.unschedule(jobid)
+FROM cron.job
+WHERE jobname IN (
+    'cybershield-security-history-retention',
     'cybershield-user-scan-retention',
+    'cybershield-cron-history-cleanup'
+);
+
+SELECT cron.schedule(
+    'cybershield-security-history-retention',
     '*/5 * * * *',
     $job$
-        DELETE FROM public.scans AS scan
-        USING public.users AS account
-        WHERE account.id = scan.user_id
-          AND account.role = 'user'
-          AND scan.created_at < NOW() - INTERVAL '24 hours';
+        DELETE FROM public.endpoint_events
+        WHERE created_at < NOW() - INTERVAL '24 hours';
+
+        DELETE FROM public.scans
+        WHERE created_at < NOW() - INTERVAL '24 hours';
     $job$
 );
 

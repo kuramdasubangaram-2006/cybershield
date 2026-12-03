@@ -920,15 +920,12 @@ def create_app():
         return response
 
     @app.before_request
-    def expire_local_user_scans():
+    def expire_local_security_history():
         if app.config.get("DATABASE_URL") or request.endpoint in {"health", "static"}:
             return
         db = get_db()
-        db.execute(
-            "DELETE FROM scans WHERE user_id IN "
-            "(SELECT id FROM users WHERE role = 'user') "
-            "AND datetime(created_at) < datetime('now', '-24 hours')"
-        )
+        db.execute("DELETE FROM scans WHERE datetime(created_at) < datetime('now', '-24 hours')")
+        db.execute("DELETE FROM endpoint_events WHERE datetime(created_at) < datetime('now', '-24 hours')")
         db.commit()
 
     @app.context_processor

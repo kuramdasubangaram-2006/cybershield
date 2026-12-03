@@ -50,6 +50,8 @@ The URL Scanner and File Analyzer can show VirusTotal vendor results when `VIRUS
 
 For an existing hosted CyberShield Supabase database, run `supabase_app_controls.sql` once in the SQL Editor before deploying updates. It creates the private admin activity and scan-limit tables.
 
+For hosted 24-hour retention, run `supabase_retention.sql` in the Supabase SQL Editor. It replaces the named schedule and removes scan history and Windows event records (including event-based alerts) older than 24 hours every five minutes. Local SQLite development performs the same cleanup when requests arrive. Admin audit activity is retained separately.
+
 ## Hosted deployment
 
 The live app is deployed from the `master` branch of the public GitHub repository through the root `render.yaml` Blueprint. Render stores `DATABASE_URL` as a secret environment variable; the app uses Supabase PostgreSQL for durable account and scan data.
