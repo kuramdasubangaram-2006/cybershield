@@ -85,11 +85,12 @@ document.addEventListener("DOMContentLoaded", () => {
       cell(row, event.source_port ? `${event.source_ip}:${event.source_port}` : event.source_ip, null, "source_address");
       cell(row, event.destination_port ? `${event.destination_ip}:${event.destination_port}` : event.destination_ip, null, "destination_address");
       cell(row, [event.network_direction, event.network_protocol].filter(Boolean).join(" / ") || "Not present", null, "network_context");
-      const severity = cell(row, event.alert_level, null, "alert_level");
-      if (["High", "Medium", "Low", "Info", "Event"].includes(event.alert_level)) {
-        severity.classList.add("agent-severity", `agent-severity-${event.alert_level.toLowerCase()}`);
+      const alertLevel = event.alert_level || "Unclassified";
+      const severity = cell(row, alertLevel, null, "alert_level");
+      if (["Critical", "High", "Medium", "Low", "Info"].includes(alertLevel)) {
+        severity.classList.add("agent-severity", `agent-severity-${alertLevel.toLowerCase()}`);
       }
-      severity.title = event.alert_text || "";
+      severity.title = alertLevel === "Unclassified" ? "No alert rule matched this event." : (event.alert_text || "");
       cell(row, displayTime(event.event_time), null, "event_time");
       const detailsCell = cell(row, "", null, "details");
       const details = document.createElement("details");
@@ -97,7 +98,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const summary = document.createElement("summary");
       summary.textContent = "View";
       const detailText = document.createElement("p");
-      detailText.textContent = event.alert_level === "Event"
+      detailText.textContent = alertLevel === "Unclassified"
         ? "No alert rule matched this event."
         : (event.alert_text || "Review this event in Windows Event Viewer.");
       details.append(summary, detailText);

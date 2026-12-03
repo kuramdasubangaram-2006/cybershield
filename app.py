@@ -639,7 +639,7 @@ def _agent_spl_filter(query, is_admin, record_id_expression):
         "record_id": record_id_expression,
         "device": "agents.name",
         "host": "agents.name",
-        "severity": "COALESCE(events.alert_level, 'Event')",
+        "severity": "COALESCE(events.alert_level, 'Unclassified')",
         "source_ip": "events.source_ip",
         "src_ip": "events.source_ip",
         "destination_ip": "events.destination_ip",
@@ -658,7 +658,7 @@ def _agent_spl_filter(query, is_admin, record_id_expression):
         "COALESCE(events.alert_text, '')", "COALESCE(events.source_ip, '')",
         "COALESCE(events.destination_ip, '')", "COALESCE(events.network_protocol, '')",
         "COALESCE(events.network_direction, '')", "CAST(events.event_id AS TEXT)",
-        "COALESCE(events.alert_level, 'Event')",
+        "COALESCE(events.alert_level, 'Unclassified')",
     ]
     if is_admin:
         fields["account"] = "users.email"
@@ -762,12 +762,12 @@ def _agent_spl_query(query, is_admin, record_id_expression):
     }
     sort_fields = {
         "event_time": "events.event_time", "_time": "events.event_time",
-        "event_id": "events.event_id", "severity": "COALESCE(events.alert_level, 'Event')",
+        "event_id": "events.event_id", "severity": "COALESCE(events.alert_level, 'Unclassified')",
         "device": "agents.name", "host": "agents.name",
     }
     stats_fields = {
         "event_id": ("event_id", "CAST(events.event_id AS TEXT)"),
-        "severity": ("severity", "COALESCE(events.alert_level, 'Event')"),
+        "severity": ("severity", "COALESCE(events.alert_level, 'Unclassified')"),
         "source_ip": ("source_ip", "events.source_ip"),
         "src_ip": ("source_ip", "events.source_ip"),
         "destination_ip": ("destination_ip", "events.destination_ip"),
@@ -1583,7 +1583,7 @@ def create_app():
                 "destination_port": row["destination_port"],
                 "network_protocol": row["network_protocol"] or "",
                 "network_direction": row["network_direction"] or "",
-                "alert_level": row["alert_level"] or "Event",
+                "alert_level": row["alert_level"] or "Unclassified",
                 "alert_text": row["alert_text"] or row["event_name"],
                 "agent_name": row["agent_name"],
             }
