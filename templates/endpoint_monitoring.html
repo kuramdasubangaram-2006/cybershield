@@ -8,6 +8,12 @@
     <div><span>Devices connected</span><strong data-agent-count>—</strong></div>
     <div><span>Alerts, last 24h</span><strong data-agent-alert-count>—</strong></div>
   </div>
+  <section class="agent-latest-alert" data-agent-latest-alert data-state="empty" role="status" aria-live="polite">
+    <div class="agent-latest-alert-heading"><strong data-agent-alert-title>No alerts in the last 24 hours</strong><span data-agent-alert-level>—</span></div>
+    <p data-agent-alert-text>New alerts appear here when the agent reports a configured suspicious event pattern.</p>
+    <small data-agent-alert-meta></small>
+    <small class="agent-latest-alert-rules">Rules: Defender threat (1116), Security audit log cleared (1102), 5 failed sign-ins from one IP in 5 minutes, or a successful sign-in from that IP after 5+ failures within 10 minutes.</small>
+  </section>
   <div class="agent-live-status" data-agent-status role="status">Connecting to agent event feed…</div>
   <div class="agent-chart-grid" data-agent-charts>
     <section class="agent-chart-card"><h4>Event severity</h4><p>Based on the matching events shown below.</p><div class="agent-donut-row"><div class="agent-donut" data-severity-donut role="img" aria-label="Event severity distribution"><span data-severity-total>0</span></div><ul class="agent-chart-legend" data-severity-legend></ul></div></section>
@@ -30,4 +36,4 @@
   </div>
   <p class="scanner-privacy-note">These are events reported by the paired agent and matched against CyberShield’s limited local rules. This is not a full antivirus or network-wide verdict.</p>
 </section>
-<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='windows-agent-mvp-2') }}" defer></script>
+<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='windows-agent-mvp-3') }}" defer></script>

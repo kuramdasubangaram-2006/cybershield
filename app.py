@@ -1594,10 +1594,39 @@ def create_app():
             {"group_value": row["group_value"] if row["group_value"] is not None else "Not present", "count": row["count"]}
             for row in rows
         ] if spl["stats_by"] else None
+        latest_alert_age_clause = (
+            "events.created_at >= NOW() - INTERVAL '24 hours'"
+            if current_app.config.get("DATABASE_URL")
+            else "datetime(events.created_at) >= datetime('now', '-1 day')"
+        )
+        latest_alert_scope = " AND agents.user_id = ?" if user["role"] != "admin" else ""
+        latest_alert_parameters = (user["id"],) if user["role"] != "admin" else ()
+        latest_alert_row = db.execute(
+            "SELECT events.id, events.event_id, events.event_name, events.alert_level, events.alert_text, "
+            "events.event_time, events.source_ip, agents.name AS agent_name "
+            "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
+            "WHERE agents.revoked_at IS NULL AND events.alert_level IS NOT NULL AND "
+            + latest_alert_age_clause + latest_alert_scope
+            + " ORDER BY events.created_at DESC, events.id DESC LIMIT 1",
+            latest_alert_parameters,
+        ).fetchone()
+        latest_alert = None
+        if latest_alert_row:
+            latest_alert = {
+                "id": latest_alert_row["id"],
+                "event_id": latest_alert_row["event_id"],
+                "event_name": latest_alert_row["event_name"],
+                "alert_level": latest_alert_row["alert_level"],
+                "alert_text": latest_alert_row["alert_text"],
+                "event_time": str(latest_alert_row["event_time"]),
+                "source_ip": latest_alert_row["source_ip"] or "Not present",
+                "agent_name": latest_alert_row["agent_name"],
+            }
         return jsonify({
             "connected": len(agents),
             "online": sum(_agent_is_online(agent["last_seen_at"], now) for agent in agents),
             "alerts_24h": alert_count,
+            "latest_alert": latest_alert,
             "events": recent,
             "stats": stats_rows,
             "stats_field": spl["stats_by"][0] if spl["stats_by"] else None,
@@ -1751,6 +1780,30 @@ def create_app():
                 if failures == 5:
                     event["alert_level"] = "High"
                     event["alert_text"] = "Five failed Windows sign-ins from the same IP within five minutes. Verify whether they were expected."
+                    db.execute(
+                        "UPDATE endpoint_events SET alert_level = ?, alert_text = ? WHERE id = ?",
+                        (event["alert_level"], event["alert_text"], inserted["id"]),
+                    )
+            elif event["event_id"] == 4624 and event["source_ip"]:
+                if current_app.config.get("DATABASE_URL"):
+                    failures = db.execute(
+                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
+                        "AND source_ip = ? AND created_at >= NOW() - INTERVAL '10 minutes'",
+                        (agent["id"], event["source_ip"]),
+                    ).fetchone()["count"]
+                else:
+                    failures = db.execute(
+                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
+                        "AND source_ip = ? AND datetime(created_at) >= datetime('now', '-10 minutes')",
+                        (agent["id"], event["source_ip"]),
+                    ).fetchone()["count"]
+                if failures >= 5:
+                    event["alert_level"] = "High"
+                    event["alert_text"] = (
+                        "A Windows sign-in succeeded after at least five failed sign-ins from the same source IP "
+                        "within ten minutes. Verify the activity in Windows Event Viewer; this correlation alone "
+                        "does not confirm compromise."
+                    )
                     db.execute(
                         "UPDATE endpoint_events SET alert_level = ?, alert_text = ? WHERE id = ?",
                         (event["alert_level"], event["alert_text"], inserted["id"]),

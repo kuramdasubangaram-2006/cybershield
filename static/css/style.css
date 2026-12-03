@@ -1985,6 +1985,15 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .agent-live-stats > div { display: grid; gap: 4px; min-width: 0; padding: 12px 14px; border: 1px solid rgba(83, 159, 226, .2); border-radius: 10px; background: rgba(19, 42, 76, .58); }
 .agent-live-stats > div > span { color: #a9c4e6; font-size: .76rem; }
 .agent-live-stats > div > strong { color: #83eaff; font-size: 1.38rem; }
+.agent-latest-alert { display: grid; gap: 6px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid rgba(83,159,226,.28); border-radius: 10px; background: rgba(19,42,76,.48); color: #dce9f6; }
+.agent-latest-alert[data-state="alert"] { border-color: rgba(255,128,113,.5); background: rgba(131,43,55,.22); }
+.agent-latest-alert-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-latest-alert-heading strong { color: #f2f7ff; }
+.agent-latest-alert-heading span { color: #a8c5e4; font-size: .76rem; font-weight: 800; text-transform: uppercase; }
+.agent-latest-alert[data-state="alert"] .agent-latest-alert-heading span { color: #ffc1b8; }
+.agent-latest-alert p, .agent-latest-alert small { margin: 0; color: #c0d3e8; }
+.agent-latest-alert small { font-size: .76rem; }
+.agent-latest-alert .agent-latest-alert-rules { color: #91a9c2; line-height: 1.5; }
 .agent-live-status { margin: 0 0 12px; padding: 9px 11px; border: 1px solid rgba(255, 184, 77, .28); border-radius: 8px; background: rgba(124, 77, 31, .17); color: #ffdda7; font-size: .82rem; }
 .agent-live-status.agent-feed-online { border-color: rgba(57, 217, 172, .32); background: rgba(20, 113, 88, .16); color: #9bf3d7; }
 .agent-live-status.agent-feed-warning { border-color: rgba(255, 128, 113, .35); background: rgba(131, 43, 55, .19); color: #ffc1b8; }

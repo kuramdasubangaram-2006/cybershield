@@ -7,6 +7,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const onlineValue = panel.querySelector("[data-agent-online]");
   const connectedValue = panel.querySelector("[data-agent-count]");
   const alertValue = panel.querySelector("[data-agent-alert-count]");
+  const latestAlertPanel = panel.querySelector("[data-agent-latest-alert]");
+  const latestAlertTitle = panel.querySelector("[data-agent-alert-title]");
+  const latestAlertLevel = panel.querySelector("[data-agent-alert-level]");
+  const latestAlertText = panel.querySelector("[data-agent-alert-text]");
+  const latestAlertMeta = panel.querySelector("[data-agent-alert-meta]");
   const filterForm = panel.querySelector("[data-agent-filter-form]");
   const filterInput = panel.querySelector("[data-agent-filter]");
   const rangeSelect = panel.querySelector("[data-agent-time-range]");
@@ -41,6 +46,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const messageCell = cell(row, message);
     messageCell.colSpan = panel.querySelector("thead tr")?.children.length || 6;
     eventsBody.replaceChildren(row);
+  };
+
+  const renderLatestAlert = (alert) => {
+    latestAlertPanel.dataset.state = alert ? "alert" : "empty";
+    if (!alert) {
+      latestAlertTitle.textContent = "No alerts in the last 24 hours";
+      latestAlertLevel.textContent = "—";
+      latestAlertText.textContent = "New alerts appear here when the agent reports a configured suspicious event pattern.";
+      latestAlertMeta.textContent = "";
+      return;
+    }
+    latestAlertTitle.textContent = `${alert.event_name} · Event ID ${alert.event_id}`;
+    latestAlertLevel.textContent = alert.alert_level;
+    latestAlertText.textContent = alert.alert_text || "Review this event on the Windows device.";
+    latestAlertMeta.textContent = `${alert.agent_name} · Source IP ${alert.source_ip} · ${displayTime(alert.event_time)}`;
   };
 
   const renderEvents = (events, displayFields) => {
@@ -169,6 +189,7 @@ document.addEventListener("DOMContentLoaded", () => {
       onlineValue.textContent = data.online;
       connectedValue.textContent = data.connected;
       alertValue.textContent = data.alerts_24h;
+      renderLatestAlert(data.latest_alert);
       renderCharts(Array.isArray(data.events) ? data.events : []);
       if (Array.isArray(data.stats)) renderStats(data.stats, data.stats_field);
       else renderEvents(Array.isArray(data.events) ? data.events : [], data.display_fields);
