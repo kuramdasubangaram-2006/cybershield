@@ -643,7 +643,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
             ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#d8e3e8")),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
         ]))
         story.append(alert_table)
         story.append(Paragraph("Suggested response", heading_style))
@@ -664,7 +664,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         ])
 
     story.append(Paragraph("Event log", heading_style))
-    headers = ["Time (IST)", "Device", "Event ID", "Event", "Severity", "Source IP:port", "Destination IP:port", "Protocol / direction", "Record ID"]
+    headers = ["Time (IST)", "Device", "Event ID", "Event", "Alert level", "Source IP:port", "Destination IP:port", "Protocol / direction", "Record ID"]
     if admin_view:
         headers.insert(2, "Account")
     event_rows = [[paragraph(header, small_style) for header in headers]]
@@ -677,7 +677,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
             paragraph(event.get("agent_name", "Not provided"), table_style),
             paragraph(str(event.get("event_id", "Not provided")), table_style),
             paragraph(event.get("event_name", "Windows event"), table_style),
-            paragraph(event.get("alert_level") or "Event", table_style),
+            paragraph(event.get("alert_level") or "None", table_style),
             paragraph(source, table_style), paragraph(destination, table_style),
             paragraph(network, table_style), paragraph(event.get("record_id", "Not provided"), table_style),
         ]
@@ -696,7 +696,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d8e3e8")),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(event_table)
 
