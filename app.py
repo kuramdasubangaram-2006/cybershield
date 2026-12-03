@@ -1406,7 +1406,7 @@ def create_app():
     def download_agent_event_report():
         user = get_current_user()
         db = get_db()
-        cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         cutoff_parameter = cutoff if current_app.config.get("DATABASE_URL") else cutoff.strftime("%Y-%m-%d %H:%M:%S")
         where = "events.created_at >= ?"
         parameters = [cutoff_parameter]
@@ -1453,7 +1453,7 @@ def create_app():
             report_events.append(item)
         generated_at = datetime.now(INDIA_TIMEZONE).strftime("%Y-%m-%d %H:%M:%S IST")
         report = build_agent_events_pdf(
-            report_events, generated_at, "Previous 7 days", total_count,
+            report_events, generated_at, "Previous 24 hours", total_count,
             admin_view=user["role"] == "admin",
         )
         filename = f"cybershield-windows-events-{datetime.now(INDIA_TIMEZONE):%Y%m%d-%H%M%S}.pdf"
@@ -1768,14 +1768,16 @@ def create_app():
                 if current_app.config.get("DATABASE_URL"):
                     failures = db.execute(
                         "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
-                        "AND source_ip = ? AND created_at >= NOW() - INTERVAL '5 minutes'",
-                        (agent["id"], event["source_ip"]),
+                        "AND source_ip = ? AND event_time >= ?::timestamptz - INTERVAL '5 minutes' "
+                        "AND event_time <= ?::timestamptz",
+                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 else:
                     failures = db.execute(
                         "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
-                        "AND source_ip = ? AND datetime(created_at) >= datetime('now', '-5 minutes')",
-                        (agent["id"], event["source_ip"]),
+                        "AND source_ip = ? AND datetime(event_time) >= datetime(?, '-5 minutes') "
+                        "AND datetime(event_time) <= datetime(?)",
+                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 if failures == 5:
                     event["alert_level"] = "High"
@@ -1788,14 +1790,16 @@ def create_app():
                 if current_app.config.get("DATABASE_URL"):
                     failures = db.execute(
                         "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
-                        "AND source_ip = ? AND created_at >= NOW() - INTERVAL '10 minutes'",
-                        (agent["id"], event["source_ip"]),
+                        "AND source_ip = ? AND event_time >= ?::timestamptz - INTERVAL '10 minutes' "
+                        "AND event_time < ?::timestamptz",
+                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 else:
                     failures = db.execute(
                         "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
-                        "AND source_ip = ? AND datetime(created_at) >= datetime('now', '-10 minutes')",
-                        (agent["id"], event["source_ip"]),
+                        "AND source_ip = ? AND datetime(event_time) >= datetime(?, '-10 minutes') "
+                        "AND datetime(event_time) < datetime(?)",
+                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 if failures >= 5:
                     event["alert_level"] = "High"
