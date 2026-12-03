@@ -43,7 +43,7 @@ except ImportError as exc:  # Keep local startup usable until dependencies are i
     _OAUTH_IMPORT_ERROR = str(exc)
 
 from database import INTEGRITY_ERRORS, close_db, get_db, init_db
-from detectors import analyze_file, analyze_logs, analyze_nessus_report, analyze_url
+from detectors import analyze_file, analyze_logs, analyze_nessus_report, analyze_url, concise_file_facts
 from site_inspector import inspect_public_site
 from pdf_reports import build_agent_events_pdf, build_scan_pdf
 
@@ -1886,6 +1886,7 @@ def create_app():
                         else:
                             # Local mode does not send the file or its hash to the external service.
                             result["virustotal"] = None
+                        result["facts"] = concise_file_facts(result.get("facts"))
                     except ValueError as error:
                         flash(str(error), "error")
                     else:
@@ -2067,16 +2068,7 @@ def create_app():
             if scan["module"] == "URL Scanner" and isinstance(details.get("facts"), dict):
                 details["facts"] = concise_url_facts(details["facts"])
             if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
-                details["facts"] = {
-                    key: value for key, value in details["facts"].items()
-                    if key not in {
-                        "CVSS Base score", "Byte entropy", "Static pattern groups matched",
-                        "Antivirus / file reputation", "Relationship metadata read",
-                        "Archive review", "Archive review cap", "Format-specific review",
-                        "Printable strings",
-                    }
-                    and not key.startswith("PE ")
-                }
+                details["facts"] = concise_file_facts(details["facts"])
             details = ensure_saved_log_summaries(details)
         return render_template(
             "scan_detail.html",
@@ -2238,16 +2230,7 @@ def create_app():
         if scan["module"] == "URL Scanner" and isinstance(details.get("facts"), dict):
             details["facts"] = concise_url_facts(details["facts"])
         if scan["module"] == "File Analyzer" and isinstance(details.get("facts"), dict):
-            details["facts"] = {
-                key: value for key, value in details["facts"].items()
-                if key not in {
-                    "CVSS Base score", "Byte entropy", "Static pattern groups matched",
-                    "Antivirus / file reputation", "Relationship metadata read",
-                    "Archive review", "Archive review cap", "Format-specific review",
-                    "Printable strings",
-                }
-                and not key.startswith("PE ")
-            }
+            details["facts"] = concise_file_facts(details["facts"])
         if viewer["role"] == "admin":
             record_admin_activity("Downloaded scan PDF", f"Scan #{scan_id}", f"Account: {scan['email']}")
         report = build_scan_pdf(scan, details, risk_level(scan["risk"]), ist_datetime(scan["created_at"]))

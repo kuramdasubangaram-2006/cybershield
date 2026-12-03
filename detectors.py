@@ -446,6 +446,24 @@ def _inspect_zip(content):
         return details, indicators, findings, cautions, None
 
 
+FILE_HIDDEN_FACTS = {
+    "CVSS Base score", "Byte entropy", "Static pattern groups matched",
+    "Antivirus / file reputation", "Relationship metadata read",
+    "Archive review", "Archive review cap", "Format-specific review",
+    "Printable strings",
+}
+
+
+def concise_file_facts(facts):
+    """Keep file reports focused on useful identity and explicit vendor results."""
+    if not isinstance(facts, dict):
+        return {}
+    return {
+        key: value for key, value in facts.items()
+        if key not in FILE_HIDDEN_FACTS and not key.startswith("PE ")
+    }
+
+
 def analyze_file(filename, content):
     """Perform bounded static inspection; never execute, extract, or retain content."""
     if not content:
@@ -709,11 +727,7 @@ def analyze_file(filename, content):
         "indicators": indicators,
         "explanation": explanation,
         "recommendations": recommendations,
-        "facts": {
-            key: value for key, value in facts.items()
-            if key not in {"CVSS Base score", "Byte entropy", "Static pattern groups matched"}
-            and not key.startswith("PE ")
-        },
+        "facts": concise_file_facts(facts),
         "findings": findings,
         "analysis_scope": "Static local review only; no code execution or disk extraction. No antivirus engine or live reputation lookup was used. The EMBER 2018 byte-histogram research baseline was evaluated but not activated: internal held-out ROC AUC was 0.680 and recall was 0.33% at a 0.20% false-positive rate. This result therefore uses static indicators only; no malware verdict is produced.",
         "target": name,
