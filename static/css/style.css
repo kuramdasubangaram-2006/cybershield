@@ -2104,3 +2104,25 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list tbody tr:hover td { background: rgba(25,54,88,.96); }
 .dashboard-page .dashboard-content .file-analysis-panel .vt-consent { color: #e4eefb; background: rgba(75, 51, 17, .34); border-color: rgba(255, 198, 91, .4); }
 .dashboard-page .dashboard-content .file-analysis-panel .vt-consent strong { color: #ffe0a1; }
+
+/* Static classic backgrounds for authentication and workspace pages. */
+body.login-page.auth-screen {
+  background: radial-gradient(ellipse at 50% 0%, #14294a 0%, #0b1730 48%, #070d1b 100%);
+}
+body.auth-screen .auth-background-video,
+body.auth-screen .auth-video-overlay,
+.dashboard-page > .dashboard-background-video {
+  display: none !important;
+}
+body.dashboard-page {
+  background: #08111f;
+}
+body.dashboard-page .dashboard-main {
+  background: linear-gradient(145deg, #0b1729 0%, #0a1425 55%, #10172b 100%);
+}
+body.dashboard-page .dashboard-main::before {
+  background:
+    radial-gradient(ellipse at 82% 0%, rgba(44, 116, 167, .11), transparent 38%),
+    repeating-linear-gradient(0deg, transparent 0 48px, rgba(123, 168, 210, .025) 49px),
+    repeating-linear-gradient(90deg, transparent 0 48px, rgba(123, 168, 210, .025) 49px);
+}
