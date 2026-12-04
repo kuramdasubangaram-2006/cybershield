@@ -1,0 +1,42 @@
+{% extends "dashboard_base.html" %}
+{% set page_title = "Security dashboard" %}
+{% block content %}
+  <section class="welcome-row">
+    <div>
+      <p class="eyebrow">PUBLIC SECURITY WORKSPACE</p>
+      <h2>Analyze security activity</h2>
+      <p>Choose a tool to review a URL, file, or log without signing in.</p>
+    </div>
+    <span class="panel-tag user-tag">OPEN ACCESS</span>
+  </section>
+
+  <section class="public-dashboard-tools" aria-label="Analysis tools">
+    <a class="public-dashboard-tool" href="{{ url_for('scan_url') }}">
+      <span class="metric-icon cyan" aria-hidden="true">↗</span>
+      <h3>URL Scanner</h3>
+      <p>Review a public URL and its available threat indicators.</p>
+      <span class="public-tool-action">Open URL Scanner <span aria-hidden="true">→</span></span>
+    </a>
+    <a class="public-dashboard-tool" href="{{ url_for('analyze_uploaded_file') }}">
+      <span class="metric-icon blue" aria-hidden="true">▤</span>
+      <h3>File Analyzer</h3>
+      <p>Submit a file for static checks and available reputation results.</p>
+      <span class="public-tool-action">Open File Analyzer <span aria-hidden="true">→</span></span>
+    </a>
+    <a class="public-dashboard-tool" href="{{ url_for('analyze_log_text') }}">
+      <span class="metric-icon amber" aria-hidden="true">≋</span>
+      <h3>Log Analysis</h3>
+      <p>Review security log data and identify events that may need attention.</p>
+      <span class="public-tool-action">Open Log Analysis <span aria-hidden="true">→</span></span>
+    </a>
+  </section>
+
+  <section class="content-panel">
+    <div class="panel-heading">
+      <div>
+        <h3>Using CyberShield without an account</h3>
+        <p class="public-dashboard-note">Guest scans are limited per browser session and are not saved to account history. Sign in only if you need saved reports, personal history, or Windows-agent management.</p>
+      </div>
+    </div>
+  </section>
+{% endblock %}

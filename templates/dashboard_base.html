@@ -15,7 +15,7 @@
   <body class="dashboard-page">
     <div class="dashboard-shell">
       <aside class="dashboard-sidebar">
-        <a class="brand dashboard-brand" href="{{ url_for('dashboard') }}">
+        <a class="brand dashboard-brand" href="{{ url_for('dashboard') if current_user else url_for('home') }}">
           <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M20 3.5 34 9v10.2c0 8.2-5.5 14.1-14 17.3-8.5-3.2-14-9.1-14-17.3V9l14-5.5Z" stroke="currentColor" stroke-width="2.5"/><path d="m13.5 20.5 4.2 4.2 9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           <span>CYBER<span class="brand-accent">SHIELD</span></span>
         </a>
