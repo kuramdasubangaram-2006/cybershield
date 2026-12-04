@@ -50,6 +50,7 @@ from pdf_reports import build_agent_events_pdf, build_scan_pdf
 
 load_dotenv()
 INDIA_TIMEZONE = timezone(timedelta(hours=5, minutes=30), name="IST")
+GUEST_FREE_SCANS = 4
 
 
 def risk_level(value):
@@ -107,9 +108,9 @@ def ensure_saved_log_summaries(details):
     return details
 
 
-def dashboard_analytics(db, user_id=None, visible_only=False):
+def dashboard_analytics(db, user_id=None):
     """Build chart series from real visible scan records without retaining extra data."""
-    scope = " WHERE user_hidden_at IS NULL" if user_id is not None or visible_only else ""
+    scope = " WHERE user_hidden_at IS NULL" if user_id is not None else ""
     parameters = (user_id,) if user_id is not None else ()
     if user_id is not None:
         scope += " AND user_id = ?"
@@ -162,13 +163,8 @@ def dashboard_analytics(db, user_id=None, visible_only=False):
         cutoff_parameter = cutoff
     else:
         cutoff_parameter = cutoff.strftime("%Y-%m-%d %H:%M:%S")
-    recent_scope = " WHERE created_at >= ?"
-    recent_parameters = (cutoff_parameter,)
-    if user_id is not None or visible_only:
-        recent_scope += " AND user_hidden_at IS NULL"
-    if user_id is not None:
-        recent_scope += " AND user_id = ?"
-        recent_parameters += (user_id,)
+    recent_scope = " WHERE created_at >= ?" + (" AND user_hidden_at IS NULL AND user_id = ?" if user_id is not None else "")
+    recent_parameters = (cutoff_parameter, user_id) if user_id is not None else (cutoff_parameter,)
     recent_rows = db.execute(
         "SELECT module, risk, created_at FROM scans" + recent_scope,
         recent_parameters,
@@ -938,11 +934,17 @@ def create_app():
         return {
             "csrf_token": csrf_token,
             "current_user": user,
+            "guest_scans_remaining": guest_scans_remaining() if user is None else None,
             "google_oauth_enabled": oauth is not None,
         }
 
     @app.get("/")
     def home():
+        if not has_users():
+            return redirect(url_for("setup"))
+        user = get_current_user()
+        if user is None:
+            return redirect(url_for("login"))
         return redirect(url_for("dashboard"))
 
     @app.get("/auth/google")
@@ -1261,37 +1263,34 @@ def create_app():
         return render_template("change_password.html", page_title="Change password")
 
     @app.get("/dashboard")
+    @login_required
     def dashboard():
         user = get_current_user()
-        if user and user["role"] == "admin":
+        if user["role"] == "admin":
             return redirect(url_for("admin_dashboard"))
 
         db = get_db()
-        public_view = user is None
-        if public_view:
-            scan_scope = " WHERE user_hidden_at IS NULL"
-            scan_parameters = ()
-        else:
-            scan_scope = " WHERE user_id = ? AND user_hidden_at IS NULL"
-            scan_parameters = (user["id"],)
-        scan_count = db.execute("SELECT COUNT(*) AS count FROM scans" + scan_scope, scan_parameters).fetchone()["count"]
+        user_id = user["id"]
+        scan_count = db.execute(
+            "SELECT COUNT(*) AS count FROM scans WHERE user_id = ? AND user_hidden_at IS NULL", (user_id,)
+        ).fetchone()["count"]
         alert_count = db.execute(
-            "SELECT COUNT(*) AS count FROM scans" + scan_scope + " AND lower(risk) IN ('high', 'critical')",
-            scan_parameters,
+            "SELECT COUNT(*) AS count FROM scans WHERE user_id = ? AND user_hidden_at IS NULL "
+            "AND lower(risk) IN ('high', 'critical')",
+            (user_id,),
         ).fetchone()["count"]
         recent_scans = db.execute(
             "SELECT id, module, target, risk, created_at FROM scans "
-            + scan_scope + " ORDER BY id DESC LIMIT 5",
-            scan_parameters,
+            "WHERE user_id = ? AND user_hidden_at IS NULL ORDER BY id DESC LIMIT 5",
+            (user_id,),
         ).fetchall()
         return render_template(
             "user_dashboard.html",
-            page_title="Security dashboard" if public_view else "My dashboard",
+            page_title="My dashboard",
             scan_count=scan_count,
             alert_count=alert_count,
             recent_scans=recent_scans,
-            dashboard_data=dashboard_analytics(db, user_id=user["id"] if user else None, visible_only=public_view),
-            public_view=public_view,
+            dashboard_data=dashboard_analytics(db, user_id=user_id),
         )
 
     @app.get("/admin")
@@ -1858,6 +1857,9 @@ def create_app():
             uploaded = request.files.get("file")
             if uploaded is None or not uploaded.filename:
                 flash("Choose a file to analyze.", "error")
+            elif get_current_user() is None and guest_scans_remaining() == 0:
+                rate_limited = True
+                flash("You have used all 4 free scans. Sign in or create an account to continue scanning.", "error")
             elif get_current_user() is not None and scan_rate_limited(get_current_user()["id"]):
                 rate_limited = True
                 flash("Scan limit reached. Please wait until the next minute before scanning again.", "error")
@@ -1888,7 +1890,9 @@ def create_app():
                         flash(str(error), "error")
                     else:
                         user = get_current_user()
-                        if user is not None:
+                        if user is None:
+                            record_guest_scan()
+                        else:
                             db = get_db()
                             scan_cursor = db.execute(
                                 "INSERT INTO scans (user_id, module, target, risk, summary, analysis_details) "
@@ -1957,7 +1961,12 @@ def create_app():
                             flash(str(error), "error")
             user = get_current_user()
             scan_submitted = input_valid and (bool(submitted_text.strip()) or nessus_content is not None)
-            if scan_submitted and user is not None and scan_rate_limited(user["id"]):
+            if scan_submitted and user is None and guest_scans_remaining() == 0:
+                rate_limited = True
+                submitted_text = ""
+                nessus_content = None
+                flash("You have used all 4 free scans. Sign in or create an account to continue scanning.", "error")
+            elif scan_submitted and user is not None and scan_rate_limited(user["id"]):
                 rate_limited = True
                 submitted_text = ""
                 nessus_content = None
@@ -1969,7 +1978,9 @@ def create_app():
                     nessus_content = None
                     flash(str(error), "error")
                 else:
-                    if user is not None:
+                    if user is None:
+                        record_guest_scan()
+                    else:
                         db = get_db()
                         scan_cursor = db.execute(
                             "INSERT INTO scans (user_id, module, target, risk, summary, analysis_details) "
@@ -2632,6 +2643,20 @@ def scan_rate_limited(user_id):
     return request_count > 5
 
 
+def guest_scans_remaining():
+    """Return the remaining guest scans for this signed browser session."""
+    try:
+        used = max(0, int(session.get("guest_scans_used", 0)))
+    except (TypeError, ValueError):
+        used = 0
+    return max(0, GUEST_FREE_SCANS - used)
+
+
+def record_guest_scan():
+    """Count a successfully completed, non-persisted guest scan."""
+    session["guest_scans_used"] = GUEST_FREE_SCANS - guest_scans_remaining() + 1
+
+
 def scan_access(view):
     """Allow the scan pages to render for signed-in users and guests."""
     @wraps(view)
@@ -2661,7 +2686,10 @@ def run_scan_page(module, page_title, description, analyzer):
         if not validate_csrf():
             abort(400)
         submitted_value = request.form.get("target", "").strip()
-        if submitted_value and user is not None and scan_rate_limited(user["id"]):
+        if submitted_value and user is None and guest_scans_remaining() == 0:
+            rate_limited = True
+            flash("You have used all 4 free scans. Sign in or create an account to continue scanning.", "error")
+        elif submitted_value and user is not None and scan_rate_limited(user["id"]):
             rate_limited = True
             flash("Scan limit reached. Please wait until the next minute before scanning again.", "error")
         else:
@@ -2673,7 +2701,9 @@ def run_scan_page(module, page_title, description, analyzer):
                 current_app.logger.exception("Scan analysis failed for module %s", module)
                 flash("Analysis could not be completed. Please try again later. The failure was recorded for review.", "error")
             else:
-                if user is not None:
+                if user is None:
+                    record_guest_scan()
+                else:
                     try:
                         db = get_db()
                         scan_cursor = db.execute(
