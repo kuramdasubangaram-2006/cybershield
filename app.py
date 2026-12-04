@@ -1258,13 +1258,13 @@ def create_app():
     @app.get("/dashboard")
     def dashboard():
         user = get_current_user()
-        if user is None:
-            return render_template("guest_dashboard.html", page_title="CyberShield workspace")
-        if user["role"] == "admin":
+        if user is not None and user["role"] == "admin":
             return redirect(url_for("admin_dashboard"))
 
         db = get_db()
-        user_id = user["id"]
+        # Public dashboard visitors get the same dashboard layout, with an
+        # impossible user ID so no other account's records can be displayed.
+        user_id = user["id"] if user is not None else -1
         scan_count = db.execute(
             "SELECT COUNT(*) AS count FROM scans WHERE user_id = ? AND user_hidden_at IS NULL", (user_id,)
         ).fetchone()["count"]
@@ -1285,6 +1285,7 @@ def create_app():
             alert_count=alert_count,
             recent_scans=recent_scans,
             dashboard_data=dashboard_analytics(db, user_id=user_id),
+            public_mode=user is None,
         )
 
     @app.get("/admin")
