@@ -944,7 +944,7 @@ def create_app():
             return redirect(url_for("setup"))
         user = get_current_user()
         if user is None:
-            return render_template("public_dashboard.html", page_title="Security dashboard")
+            return redirect(url_for("login"))
         return redirect(url_for("dashboard"))
 
     @app.get("/auth/google")
@@ -1263,10 +1263,9 @@ def create_app():
         return render_template("change_password.html", page_title="Change password")
 
     @app.get("/dashboard")
+    @login_required
     def dashboard():
         user = get_current_user()
-        if user is None:
-            return render_template("public_dashboard.html", page_title="Security dashboard")
         if user["role"] == "admin":
             return redirect(url_for("admin_dashboard"))
 
