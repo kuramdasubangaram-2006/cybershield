@@ -108,9 +108,9 @@ def ensure_saved_log_summaries(details):
     return details
 
 
-def dashboard_analytics(db, user_id=None):
+def dashboard_analytics(db, user_id=None, visible_only=False):
     """Build chart series from real visible scan records without retaining extra data."""
-    scope = " WHERE user_hidden_at IS NULL" if user_id is not None else ""
+    scope = " WHERE user_hidden_at IS NULL" if user_id is not None or visible_only else ""
     parameters = (user_id,) if user_id is not None else ()
     if user_id is not None:
         scope += " AND user_id = ?"
@@ -163,8 +163,13 @@ def dashboard_analytics(db, user_id=None):
         cutoff_parameter = cutoff
     else:
         cutoff_parameter = cutoff.strftime("%Y-%m-%d %H:%M:%S")
-    recent_scope = " WHERE created_at >= ?" + (" AND user_hidden_at IS NULL AND user_id = ?" if user_id is not None else "")
-    recent_parameters = (cutoff_parameter, user_id) if user_id is not None else (cutoff_parameter,)
+    recent_scope = " WHERE created_at >= ?"
+    recent_parameters = (cutoff_parameter,)
+    if user_id is not None or visible_only:
+        recent_scope += " AND user_hidden_at IS NULL"
+    if user_id is not None:
+        recent_scope += " AND user_id = ?"
+        recent_parameters += (user_id,)
     recent_rows = db.execute(
         "SELECT module, risk, created_at FROM scans" + recent_scope,
         recent_parameters,
@@ -944,7 +949,7 @@ def create_app():
             return redirect(url_for("setup"))
         user = get_current_user()
         if user is None:
-            return redirect(url_for("login"))
+            return redirect(url_for("dashboard"))
         return redirect(url_for("dashboard"))
 
     @app.get("/auth/google")
@@ -1263,34 +1268,36 @@ def create_app():
         return render_template("change_password.html", page_title="Change password")
 
     @app.get("/dashboard")
-    @login_required
     def dashboard():
         user = get_current_user()
-        if user["role"] == "admin":
+        if user and user["role"] == "admin":
             return redirect(url_for("admin_dashboard"))
 
         db = get_db()
-        user_id = user["id"]
-        scan_count = db.execute(
-            "SELECT COUNT(*) AS count FROM scans WHERE user_id = ? AND user_hidden_at IS NULL", (user_id,)
-        ).fetchone()["count"]
+        public_view = user is None
+        if public_view:
+            scan_scope = " WHERE user_hidden_at IS NULL"
+            scan_parameters = ()
+        else:
+            scan_scope = " WHERE user_id = ? AND user_hidden_at IS NULL"
+            scan_parameters = (user["id"],)
+        scan_count = db.execute("SELECT COUNT(*) AS count FROM scans" + scan_scope, scan_parameters).fetchone()["count"]
         alert_count = db.execute(
-            "SELECT COUNT(*) AS count FROM scans WHERE user_id = ? AND user_hidden_at IS NULL "
-            "AND lower(risk) IN ('high', 'critical')",
-            (user_id,),
+            "SELECT COUNT(*) AS count FROM scans" + scan_scope + " AND lower(risk) IN ('high', 'critical')",
+            scan_parameters,
         ).fetchone()["count"]
         recent_scans = db.execute(
-            "SELECT id, module, target, risk, created_at FROM scans "
-            "WHERE user_id = ? AND user_hidden_at IS NULL ORDER BY id DESC LIMIT 5",
-            (user_id,),
+            "SELECT id, module, target, risk, created_at FROM scans" + scan_scope + " ORDER BY id DESC LIMIT 5",
+            scan_parameters,
         ).fetchall()
         return render_template(
             "user_dashboard.html",
-            page_title="My dashboard",
+            page_title="Security dashboard" if public_view else "My dashboard",
             scan_count=scan_count,
             alert_count=alert_count,
             recent_scans=recent_scans,
-            dashboard_data=dashboard_analytics(db, user_id=user_id),
+            dashboard_data=dashboard_analytics(db, user_id=user["id"] if user else None, visible_only=public_view),
+            public_view=public_view,
         )
 
     @app.get("/admin")

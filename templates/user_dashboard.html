@@ -1,29 +1,44 @@
 {% extends "dashboard_base.html" %}
-{% set page_title = "My dashboard" %}
+{% set page_title = "Security dashboard" if public_view else "My dashboard" %}
 {% block content %}
   <section class="welcome-row">
-    <div><p class="eyebrow">YOUR SECURITY ACTIVITY</p><h2>Welcome to your workspace</h2><p>Your scans and alerts are private to your account.</p></div>
-    <span class="panel-tag user-tag">USER VIEW</span>
+    {% if public_view %}
+      <div><p class="eyebrow">PUBLIC WORKSPACE ACTIVITY</p><h2>CyberShield security dashboard</h2><p>Shared scan summaries and risk trends are visible to anyone.</p></div>
+      <span class="panel-tag user-tag">PUBLIC VIEW</span>
+    {% else %}
+      <div><p class="eyebrow">YOUR SECURITY ACTIVITY</p><h2>Welcome to your workspace</h2><p>Your scans and alerts are private to your account.</p></div>
+      <span class="panel-tag user-tag">USER VIEW</span>
+    {% endif %}
   </section>
 
-  <section class="metric-grid" aria-label="Your statistics">
-    <article class="metric-card metric-scans"><span class="metric-icon cyan">⌕</span><p>My scans</p><strong>{{ scan_count }}</strong><small>Scans created by your account</small></article>
-    <article class="metric-card metric-alerts"><span class="metric-icon amber">◉</span><p>My high-risk findings</p><strong>{{ alert_count }}</strong><small>High or critical results</small></article>
-    <article class="metric-card metric-privacy privacy-card"><span class="metric-icon green">✓</span><p>Account privacy</p><strong>On</strong><small>Only your activity is shown here</small></article>
+  <section class="metric-grid" aria-label="{{ 'Public workspace statistics' if public_view else 'Your statistics' }}">
+    {% if public_view %}
+      <article class="metric-card metric-scans"><span class="metric-icon cyan">⌕</span><p>Workspace scans</p><strong>{{ scan_count }}</strong><small>Visible saved scan summaries</small></article>
+      <article class="metric-card metric-alerts"><span class="metric-icon amber">◉</span><p>High-risk findings</p><strong>{{ alert_count }}</strong><small>High or critical scan records</small></article>
+      <article class="metric-card metric-privacy privacy-card"><span class="metric-icon green">◎</span><p>Dashboard visibility</p><strong>Public</strong><small>Scan summaries are shared</small></article>
+    {% else %}
+      <article class="metric-card metric-scans"><span class="metric-icon cyan">⌕</span><p>My scans</p><strong>{{ scan_count }}</strong><small>Scans created by your account</small></article>
+      <article class="metric-card metric-alerts"><span class="metric-icon amber">◉</span><p>My high-risk findings</p><strong>{{ alert_count }}</strong><small>High or critical results</small></article>
+      <article class="metric-card metric-privacy privacy-card"><span class="metric-icon green">✓</span><p>Account privacy</p><strong>On</strong><small>Only your activity is shown here</small></article>
+    {% endif %}
   </section>
 
   {% include "dashboard_analytics.html" %}
 
-  <section class="content-panel"><div class="panel-heading"><div><h3>Windows monitoring</h3><p>Live Windows agent events and charts have their own dashboard.</p></div><a class="primary-link" href="{{ url_for('windows_dashboard') }}">Open Windows dashboard <span aria-hidden="true">→</span></a></div></section>
+  {% if current_user %}
+    <section class="content-panel"><div class="panel-heading"><div><h3>Windows monitoring</h3><p>Live Windows agent events and charts have their own dashboard.</p></div><a class="primary-link" href="{{ url_for('windows_dashboard') }}">Open Windows dashboard <span aria-hidden="true">→</span></a></div></section>
+  {% else %}
+    <section class="content-panel"><div class="panel-heading"><div><h3>Windows monitoring</h3><p>Windows-agent events and device controls are account-specific.</p></div><a class="primary-link" href="{{ url_for('login') }}">Sign in to manage agents <span aria-hidden="true">→</span></a></div></section>
+  {% endif %}
 
   <section class="content-panel">
-    <div class="panel-heading"><div><h3>My recent activity</h3><p>Only records owned by your account are listed.</p></div></div>
+    <div class="panel-heading"><div><h3>{{ 'Recent workspace scans' if public_view else 'My recent activity' }}</h3><p>{{ 'Recent scan summaries are publicly visible; full reports and account history remain protected.' if public_view else 'Only records owned by your account are listed.' }}</p></div></div>
     {% if recent_scans %}
       <div class="table-responsive"><table class="data-table"><thead><tr><th>Module</th><th>Target</th><th>Risk</th><th>Time (IST)</th></tr></thead><tbody>
-        {% for scan in recent_scans %}<tr><td>{{ scan.module }}</td><td><a class="scan-detail-link" href="{{ url_for('scan_detail', scan_id=scan.id) }}">{{ scan.target }}</a></td><td><span class="risk-pill risk-{{ scan.risk|risk_level|lower }}">{{ scan.risk|risk_level }}</span></td><td>{{ scan.created_at|ist_datetime }}</td></tr>{% endfor %}
+        {% for scan in recent_scans %}<tr><td>{{ scan.module }}</td><td>{% if current_user %}<a class="scan-detail-link" href="{{ url_for('scan_detail', scan_id=scan.id) }}">{{ scan.target }}</a>{% else %}{{ scan.target }}{% endif %}</td><td><span class="risk-pill risk-{{ scan.risk|risk_level|lower }}">{{ scan.risk|risk_level }}</span></td><td>{{ scan.created_at|ist_datetime }}</td></tr>{% endfor %}
       </tbody></table></div>
     {% else %}
-      <div class="empty-state"><span class="empty-icon">⌕</span><strong>Your activity will appear here</strong><p>Analysis tools are being added. When you scan something, only your records will show on this dashboard.</p></div>
+      <div class="empty-state"><span class="empty-icon">⌕</span><strong>{{ 'No saved workspace scans yet' if public_view else 'Your activity will appear here' }}</strong><p>{{ 'Public risk charts and scan summaries will appear after a scan is saved.' if public_view else 'Analysis tools are being added. When you scan something, only your records will show on this dashboard.' }}</p></div>
     {% endif %}
   </section>
 {% endblock %}
