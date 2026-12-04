@@ -944,7 +944,7 @@ def create_app():
             return redirect(url_for("setup"))
         user = get_current_user()
         if user is None:
-            return redirect(url_for("scan_url"))
+            return redirect(url_for("login"))
         return redirect(url_for("dashboard"))
 
     @app.get("/auth/google")
