@@ -6,13 +6,11 @@
   </section>
 
   <section class="content-panel scanner-panel">
-    <div class="panel-heading"><div><h3>Enter a value to review</h3><p>{% if current_user %}Your result is saved to your account history.{% else %}Guest results are temporary and are not saved to history.{% endif %}</p></div></div>
+    <div class="panel-heading"><div><h3>Enter a value to review</h3><p>{% if current_user %}Your result is saved to your account history.{% else %}Analyze a public URL without signing in. Guest results are temporary and are not saved to history.{% endif %}</p></div></div>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}<div class="form-alert form-alert-{{ category }}" role="alert">{{ message }}</div>{% endfor %}
     {% endwith %}
-    {% if current_user is none and guest_scans_remaining == 0 %}
-      <div class="guest-limit-notice"><strong>Your 4 free scans are used.</strong><p>Sign in or create an account to continue scanning and save your reports.</p><a class="sign-in-button" href="{{ url_for('register') }}">Create account</a> <a class="text-link" href="{{ url_for('login') }}">Sign in</a></div>
-    {% else %}<form class="scanner-form" method="post">
+    <form class="scanner-form" method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label" for="target">Website URL</label>
       <div class="scanner-input-row">
@@ -20,8 +18,7 @@
         <button class="btn sign-in-button scanner-button" type="submit">Analyze <span aria-hidden="true">→</span></button>
       </div>
       <label class="vt-consent"><input type="checkbox" name="vt_submit_url" value="yes"><span><strong>Run a new multi-engine scan (optional).</strong> The full URL may be shared with the scanning provider. Leave unchecked to check an existing report and review the public page.</span></label>
-    </form>{% endif %}
-    {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
+    </form>
     <p class="scanner-privacy-note"><span class="secure-dot"></span>CyberShield checks one public page without running scripts or submitting forms. Do not scan private URLs or links containing access tokens.</p>
   </section>
 
@@ -58,7 +55,7 @@
           {% elif result.virustotal.status == 'No prior report' %}
             <p>No existing CyberShield multi-engine report was returned. This request did not submit the URL, so no vendor score is available.</p>
           {% elif result.virustotal.status == 'Submitted' %}
-            {% if result.scan_id %}<p>Scan submitted. This saved report will check for results automatically. No verdict is shown until processing finishes.</p>{% else %}<p>Scan submitted. Results are still processing. Sign in to save reports and automatically refresh future vendor scans.</p>{% endif %}
+            {% if result.scan_id %}<p>Scan submitted. This saved report will check for results automatically. No verdict is shown until processing finishes.</p>{% else %}<p>Scan submitted. Results may still be processing. This guest result is temporary and will not be saved for later refresh.</p>{% endif %}
           {% elif result.virustotal.status == 'Not configured' %}
             <p>Add the private multi-engine scanning API key in Render to enable existing-report lookups. The API key is never shown in the browser.</p>
           {% else %}<p>Vendor reputation is unknown because the lookup did not complete. No clean verdict is inferred.</p>{% endif %}
@@ -68,7 +65,7 @@
       {% if result.social_links is defined %}<div class="indicator-block"><h4>Public social links</h4>{% if not result.social_links_checked %}<p>Not checked because the page was not HTML.</p>{% elif result.social_links %}<ul>{% for profile in result.social_links %}<li><strong>{{ profile.platform }}:</strong> <a href="{{ profile.url }}" target="_blank" rel="noopener noreferrer">{{ profile.url }}</a></li>{% endfor %}</ul>{% else %}<p>No recognized social links were found on this page.</p>{% endif %}<p class="scanner-privacy-note">Links are shown as published; account ownership is not verified.</p></div>{% endif %}
       {% if result.indicators %}<div class="indicator-block"><h4>Findings</h4><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></div>{% endif %}
       {% if result.recommendations %}<div class="indicator-block"><h4>Suggested next steps</h4><ul>{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
-      {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary. Create an account to save future reports.</p>{% endif %}
+      {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This result is temporary and is not saved to scan history.</p>{% endif %}
     </section>
   {% endif %}
 
