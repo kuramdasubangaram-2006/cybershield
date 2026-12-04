@@ -7,7 +7,9 @@
 
   <section class="content-panel scanner-panel">
     <div class="panel-heading"><div><h3>Upload a log or Nessus report, or paste log lines</h3><p>Text logs: up to 2,000 lines or 40,000 characters. Nessus XML: up to 10 MB.</p></div></div>
-    <form class="log-form" method="post" enctype="multipart/form-data">
+    {% if current_user is none and guest_scans_remaining == 0 %}
+      <div class="guest-limit-notice"><strong>Your 4 free scans are used.</strong><p>Sign in or create an account to continue scanning and save your reports.</p><a class="sign-in-button" href="{{ url_for('register') }}">Create account</a> <a class="text-link" href="{{ url_for('login') }}">Sign in</a></div>
+    {% else %}<form class="log-form" method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label" for="log_file">Choose a log file or Nessus report (.nessus)</label>
       <input class="form-control" id="log_file" name="log_file" type="file" accept=".nessus,.log,.txt,.json,.jsonl,.csv,text/plain,application/json,text/csv,application/xml,text/xml">
@@ -15,7 +17,8 @@
       <label class="form-label mt-3" for="log_text">Or paste log text</label>
       <textarea class="form-control log-textarea" id="log_text" name="log_text" rows="9" maxlength="40000" placeholder="Paste log lines here…">{{ submitted_text }}</textarea>
       <button class="btn sign-in-button log-submit-button" type="submit">Analyze logs <span aria-hidden="true">→</span></button>
-    </form>
+    </form>{% endif %}
+    {% if current_user is none and guest_scans_remaining > 0 %}<p class="guest-scan-counter">{{ guest_scans_remaining }} of 4 free scans left in this browser session</p>{% endif %}
     <p class="scanner-privacy-note"><span class="secure-dot"></span> The original unmodified text is not saved. {% if current_user %}Sanitized excerpts and extracted fields are added to your account history.{% else %}Guest results are temporary and are not saved.{% endif %} Common password, token, cookie, authorization, and secret values are redacted. Avoid pasting credentials or other highly sensitive data.</p>
   </section>
 
@@ -104,7 +107,7 @@
       {% endif %}
       {% if result.recommendations %}<div class="indicator-block mitigation-guidance"><h4>Mitigation / next steps</h4><ol class="detail-list">{% for item in result.recommendations %}<li>{{ item }}</li>{% endfor %}</ol><p class="scanner-privacy-note">Validate the original event and asset before taking action. Keyword matches alone do not confirm compromise; CVEs and source scanner evidence are not independently verified.</p><div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div></div>{% endif %}
       <div class="indicator-block"><details class="report-more"><summary>Observed indicators ({{ result.indicators|length }})</summary><ul>{% for indicator in result.indicators %}<li>{{ indicator }}</li>{% endfor %}</ul></details></div>
-      {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary and is not added to account history.</p>{% endif %}
+      {% if result.scan_id %}<div class="detail-action-row mt-3"><a class="primary-link" href="{{ url_for('scan_detail', scan_id=result.scan_id) }}">Open detailed result <span aria-hidden="true">→</span></a></div>{% else %}<p class="scanner-privacy-note">This guest result is temporary. Create an account to save future reports.</p>{% endif %}
     </section>
   {% endif %}
 

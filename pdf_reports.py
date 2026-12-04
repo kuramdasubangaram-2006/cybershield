@@ -15,8 +15,6 @@ from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.graphics.charts.piecharts import Pie
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from detectors import concise_file_facts
-
 
 def _pdf_text(value):
     """Limit strings to printable WinAnsi characters supported by built-in fonts."""
@@ -468,8 +466,6 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             "HTTP status", "Final URL", "Redirects followed", "Page title", "Meta description",
         }
         facts = {key: value for key, value in facts.items() if key in url_fact_labels}
-    if scan["module"] == "File Analyzer" and isinstance(facts, dict):
-        facts = concise_file_facts(facts)
     if scan["module"] == "File Analyzer" and isinstance(file_engine_report, dict) and file_engine_report.get("status") == "Report found":
         facts = dict(facts)
         report_stats = file_engine_report.get("stats") or {}
