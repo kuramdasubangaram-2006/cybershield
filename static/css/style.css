@@ -2131,3 +2131,11 @@ body.dashboard-page {
 .dashboard-page .dashboard-content .file-analysis-panel .vt-vendor-list tbody tr:hover td { background: rgba(25,54,88,.96); }
 .dashboard-page .dashboard-content .file-analysis-panel .vt-consent { color: #e4eefb; background: rgba(75, 51, 17, .34); border-color: rgba(255, 198, 91, .4); }
 .dashboard-page .dashboard-content .file-analysis-panel .vt-consent strong { color: #ffe0a1; }
+
+.guest-tool-card { display: block; color: #edf4ff; text-decoration: none; transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
+.guest-tool-card:hover, .guest-tool-card:focus-visible { border-color: rgba(66,216,232,.55); color: #fff; transform: translateY(-3px); box-shadow: 0 12px 28px rgba(0,8,24,.28), 0 0 20px rgba(66,216,232,.1); outline: none; }
+.guest-tool-card strong { margin: 0 0 7px; font-size: 1.08rem; letter-spacing: 0; }
+.guest-tool-card small { display: block; min-height: 34px; color: #a9bad0; font-size: .74rem; line-height: 1.5; }
+.guest-tool-action { display: inline-block; margin-top: 12px; color: #81e7f1; font-size: .76rem; font-weight: 700; }
+.guest-workspace-note > p { margin: 0; color: #a9bad0; font-size: .8rem; line-height: 1.7; }
+@media (max-width: 700px) { .guest-tool-grid { grid-template-columns: 1fr; } }

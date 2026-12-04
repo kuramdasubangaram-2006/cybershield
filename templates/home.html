@@ -29,7 +29,7 @@
           <img src="{{ url_for('static', filename='favicon.png') }}" alt="" width="44" height="44">
           <span>CyberShield <strong>KB</strong></span>
         </a>
-        <a class="public-home-signin" href="{{ url_for('login') }}">Sign in <span aria-hidden="true">→</span></a>
+        <span class="panel-tag">PUBLIC ACCESS</span>
       </header>
 
       <main>
@@ -39,9 +39,8 @@
             <h1 id="home-title">CyberShield KB</h1>
             <h2>Security activity, made easier to review.</h2>
             <p class="public-home-summary">Review suspicious files, URLs, and system logs with focused checks, clear findings, and downloadable reports.</p>
-            <a class="sign-in-button public-home-cta" href="{{ url_for('scan_url') }}">Start 4 free scans <span aria-hidden="true">→</span></a>
-            <p class="public-home-note">Try four scans in this browser session without an account. Create an account or sign in to continue and save your reports.</p>
-            <a class="public-home-signin" href="{{ url_for('register') }}">Create account</a>
+            <a class="sign-in-button public-home-cta" href="{{ url_for('dashboard') }}">Open workspace <span aria-hidden="true">→</span></a>
+            <p class="public-home-note">Use the analysis tools without signing in. Guest results are temporary and are not added to account history.</p>
           </div>
 
           <section class="public-home-tools" aria-label="CyberShield KB tools">
