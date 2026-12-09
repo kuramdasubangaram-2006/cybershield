@@ -2063,6 +2063,11 @@ def create_app():
             details = json.loads(details_value) if isinstance(details_value, str) else details_value
         except (TypeError, json.JSONDecodeError):
             details = {}
+        # Older or partially-created scan rows may contain JSON null (or another
+        # non-object value). Templates expect a mapping, including for optional
+        # vendor-analysis fields, so normalize it before rendering the report.
+        if not isinstance(details, dict):
+            details = {}
         if isinstance(details, dict):
             if scan["module"] == "URL Scanner" and isinstance(details.get("facts"), dict):
                 details["facts"] = concise_url_facts(details["facts"])
