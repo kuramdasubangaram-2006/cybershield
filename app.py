@@ -2483,7 +2483,11 @@ def create_app():
 
     @app.errorhandler(413)
     def request_too_large(_error):
-        return render_template("error.html", code=413, message="The upload is too large. Choose a Nessus file no larger than 10 MB."), 413
+        return render_template(
+            "error.html",
+            code=413,
+            message="The upload request is too large. File Analyzer accepts files up to 20 MB; Nessus XML reports are limited to 10 MB.",
+        ), 413
 
     return app
 

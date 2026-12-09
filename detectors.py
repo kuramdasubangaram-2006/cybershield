@@ -630,7 +630,10 @@ def analyze_file(filename, content):
     process_api_found = False
     memory_api_found = False
     injection_api_found = False
-    chunk_size = 64 * 1024
+    # Scan in larger bounded chunks to avoid repeating Python regex setup for
+    # every 64 KiB of a large upload. Keep a generous overlap for patterns that
+    # can span a chunk boundary; every byte is still inspected.
+    chunk_size = 1024 * 1024
     overlap = 1024
     offset = 0
     while offset < size:
@@ -658,12 +661,13 @@ def analyze_file(filename, content):
         findings.append({"name": label, "detail": "A configured static string pattern matched. Strings may be inert documentation or security-test content; this does not confirm behavior or malware.", "severity": "Review"})
         review_caution = True
 
-    entropy = _file_entropy(content)
-    facts["Byte entropy"] = f"{entropy:.2f} bits/byte (context only)"
-    if detected_type in executable_types and entropy >= 7.2:
-        indicators.append("Executable bytes have high entropy, which can occur with packing or encryption; this alone does not prove malware.")
-        findings.append({"name": "High-entropy executable", "detail": "High entropy may reflect packing, encryption, or normal bundled data.", "severity": "Review"})
-        review_caution = True
+    if detected_type in executable_types:
+        entropy = _file_entropy(content)
+        facts["Byte entropy"] = f"{entropy:.2f} bits/byte (context only)"
+        if entropy >= 7.2:
+            indicators.append("Executable bytes have high entropy, which can occur with packing or encryption; this alone does not prove malware.")
+            findings.append({"name": "High-entropy executable", "detail": "High entropy may reflect packing, encryption, or normal bundled data.", "severity": "Review"})
+            review_caution = True
 
     facts["Printable strings"] = str(printable_string_count)
     facts["Static pattern groups matched"] = str(len(matched_payload_patterns))
