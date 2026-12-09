@@ -874,7 +874,8 @@ def create_app():
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
         PERMANENT_SESSION_LIFETIME=timedelta(days=14),
-        MAX_CONTENT_LENGTH=12 * 1024 * 1024,
+        # Allow a 20 MB file plus multipart/form overhead.
+        MAX_CONTENT_LENGTH=24 * 1024 * 1024,
     )
     app.teardown_appcontext(close_db)
     init_db(app)
@@ -1864,9 +1865,9 @@ def create_app():
                 rate_limited = True
                 flash("Scan limit reached. Please wait until the next minute before scanning again.", "error")
             else:
-                content = uploaded.stream.read(5 * 1024 * 1024 + 1)
-                if len(content) > 5 * 1024 * 1024:
-                    flash("The file is too large. Maximum file size is 5 MB.", "error")
+                content = uploaded.stream.read(20 * 1024 * 1024 + 1)
+                if len(content) > 20 * 1024 * 1024:
+                    flash("The file is too large. Maximum file size is 20 MB.", "error")
                 else:
                     from werkzeug.utils import secure_filename
 
@@ -2068,6 +2069,12 @@ def create_app():
         # vendor-analysis fields, so normalize it before rendering the report.
         if not isinstance(details, dict):
             details = {}
+        # Local-only scans persist a null vendor result. Normalize it so the
+        # report template can safely read optional vendor fields.
+        if not isinstance(details.get("virustotal"), dict):
+            details["virustotal"] = {}
+        elif not isinstance(details["virustotal"].get("stats"), dict):
+            details["virustotal"]["stats"] = {}
         if isinstance(details, dict):
             if scan["module"] == "URL Scanner" and isinstance(details.get("facts"), dict):
                 details["facts"] = concise_url_facts(details["facts"])
