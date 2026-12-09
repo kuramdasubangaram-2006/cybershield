@@ -48,7 +48,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code></pre>
   </section>
   <section class="content-panel agent-report-panel">
     <div class="panel-heading"><div><h3>Windows event report</h3><p>Download events received in the last 24 hours. Buffered Windows events may have earlier event timestamps. The report includes event IDs, IP details, alerts, and brief response steps.</p></div><a class="primary-link" href="{{ url_for('download_agent_event_report') }}">Generate PDF report <span aria-hidden="true">↓</span></a></div>
-    <p class="scanner-privacy-note">Windows event logs are not CVE vulnerability findings, so this report does not invent CVSS scores. Use the Nessus report analysis for scanner CVEs and their CVSS details.</p>
+    <p class="scanner-privacy-note">Windows event logs are not CVE vulnerability findings, so this report does not invent CVSS scores. Use the scanner report import in Log Analysis for CVEs and CVSS details.</p>
   </section>
 
   <section class="content-panel">

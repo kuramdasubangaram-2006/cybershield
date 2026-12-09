@@ -6,12 +6,12 @@
   </section>
 
   <section class="content-panel scanner-panel">
-    <div class="panel-heading"><div><h3>Upload a log or Nessus report, or paste log lines</h3><p>Text logs: up to 2,000 lines or 40,000 characters. Nessus XML: up to 10 MB.</p></div></div>
+    <div class="panel-heading"><div><h3>Upload a log or scanner report, or paste log lines</h3><p>Text logs: up to 2,000 lines or 40,000 characters. Scanner XML: up to 10 MB.</p></div></div>
     {% if current_user is none and guest_scans_remaining == 0 %}
       <div class="guest-limit-notice"><strong>Your 4 free scans are used.</strong><p>Sign in or create an account to continue scanning and save your reports.</p><a class="sign-in-button" href="{{ url_for('register') }}">Create account</a> <a class="text-link" href="{{ url_for('login') }}">Sign in</a></div>
     {% else %}<form class="log-form" method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label class="form-label" for="log_file">Choose a log file or Nessus report (.nessus)</label>
+      <label class="form-label" for="log_file">Choose a log file or scanner XML report</label>
       <input class="form-control" id="log_file" name="log_file" type="file" accept=".nessus,.log,.txt,.json,.jsonl,.csv,text/plain,application/json,text/csv,application/xml,text/xml">
       <p class="form-help">The uploaded file is read for this analysis only and is not saved. {% if current_user %}Derived findings are stored with your account.{% else %}Guest results are temporary.{% endif %}</p>
       <label class="form-label mt-3" for="log_text">Or paste log text</label>
@@ -45,9 +45,9 @@
       {% endif %}
       {% if result.nessus_findings %}
         <div class="indicator-block">
-          <h4>Nessus source severity distribution</h4>
-          <p>Severity labels below come from the uploaded Nessus report. CyberShield did not run a network scan.</p>
-          <div class="nessus-severity-bars" role="img" aria-label="Nessus findings by imported severity">
+          <h4>Imported scanner severity distribution</h4>
+          <p>Severity labels below come from the uploaded scanner report. CyberShield did not run a network scan.</p>
+          <div class="nessus-severity-bars" role="img" aria-label="Imported scanner findings by severity">
             {% for severity, count in result.nessus_counts.items() %}
               <div class="nessus-severity-row severity-{{ severity|lower }}"><span>{{ severity }}</span><span class="nessus-severity-track"><span class="nessus-bar-{{ severity|lower }}" style="width: {{ (count * 100 / result.nessus_total_items)|round(1) }}%"></span></span><strong>{{ count }}</strong></div>
             {% endfor %}

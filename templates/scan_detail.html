@@ -1,7 +1,7 @@
 {% extends "dashboard_base.html" %}
 {% block content %}
   <section class="welcome-row">
-    <div><p class="eyebrow">SCAN DETAIL</p><h2>{{ scan.module }}</h2><p>{% if admin_view %}Scan submitted by {{ scan.email }}.{% else %}Detailed view of your saved scan.{% endif %}</p></div>
+    <div><p class="eyebrow">SCAN DETAIL</p><h2>{{ scan.module|module_label }}</h2><p>{% if admin_view %}Scan submitted by {{ scan.email }}.{% else %}Detailed view of your saved scan.{% endif %}</p></div>
     <span class="risk-pill risk-{{ scan.risk|risk_level|lower }}">{{ scan.risk|risk_level }}</span>
   </section>
   <div class="detail-action-row"><a class="primary-link" href="{{ url_for('download_scan_pdf', scan_id=scan.id) }}">Download PDF report <span aria-hidden="true">↓</span></a></div>
@@ -19,7 +19,7 @@
 
   <section class="content-panel {% if scan.module == 'File Analyzer' %}file-analysis-panel{% endif %}">
     <div class="panel-heading"><div><h3>What was reviewed</h3><p>{{ scan.created_at|ist_datetime }} IST</p></div></div>
-    <p class="result-target">{{ scan.target }}</p>
+    <p class="result-target">{{ scan.target|replace('Nessus report:', 'Scanner report:') }}</p>
     {% if scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' %}
       {% set summary_stats = details.virustotal.stats %}{% set summary_total = summary_stats.values()|sum %}{% set summary_undetected = summary_stats.get('undetected', 0) %}{% set summary_other = summary_total - summary_stats.get('malicious', 0) - summary_stats.get('suspicious', 0) - summary_stats.get('harmless', 0) - summary_undetected %}
       <p class="result-summary">CyberShield's multi-engine results: {{ summary_stats.get('malicious', 0) }} malicious, {{ summary_stats.get('suspicious', 0) }} suspicious, {{ summary_stats.get('harmless', 0) }} harmless, {{ summary_undetected }} undetected, and {{ summary_other }} other/unavailable across {{ summary_total }} vendor results. These results do not guarantee safety.</p>
@@ -49,7 +49,7 @@
       {% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' %}Local metadata and structural checks were performed in memory. CyberShield's connected multi-engine results came from a hash lookup; the file bytes were not uploaded or executed for this lookup.
       {% elif scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' %}The local file review ran in memory, and the file was submitted to CyberShield's connected external scanning service after opt-in. That service may retain or share submitted files.
       {% elif scan.module == 'File Analyzer' %}{{ (details.analysis_scope or 'File metadata, signature, and printable strings were checked in memory; the file was not saved, executed, or antivirus-scanned.')|replace('VirusTotal', 'CyberShield multi-engine') }}
-      {% elif scan.module == 'Nessus Report' %}Nessus v2 report imported. The source file was not saved; the listed scan findings have not been independently verified.
+      {% elif scan.module == 'Nessus Report' %}Scanner XML report imported. The source file was not saved; the listed findings have not been independently verified.
       {% elif scan.module == 'Log Analysis' %}Common event phrases and visible timestamps were summarized. The original pasted text was not saved; recognized event fields such as source/destination IPs, ports, protocol, and CVE/CVSS text were saved for this report.
       {% endif %}
     </p>{% endif %}
@@ -62,8 +62,8 @@
 
   {% if details.nessus_findings %}
     <section class="content-panel">
-      <div class="panel-heading"><div><h3>Nessus findings</h3><p>Plugin evidence and severity values imported from {{ details.nessus_report_name }}. This page does not represent a new scan.</p></div></div>
-      <div class="nessus-severity-bars" role="img" aria-label="Nessus findings by imported severity">
+      <div class="panel-heading"><div><h3>Imported scanner findings</h3><p>Plugin evidence and severity values imported from {{ details.nessus_report_name }}. This page does not represent a new scan.</p></div></div>
+      <div class="nessus-severity-bars" role="img" aria-label="Imported scanner findings by severity">
         {% for severity, count in details.nessus_counts.items() %}
           <div class="nessus-severity-row severity-{{ severity|lower }}"><span>{{ severity }}</span><span class="nessus-severity-track"><span class="nessus-bar-{{ severity|lower }}" style="width: {{ (count * 100 / details.nessus_total_items)|round(1) }}%"></span></span><strong>{{ count }}</strong></div>
         {% endfor %}
@@ -153,7 +153,7 @@
   <section class="content-panel">
     <div class="panel-heading"><div><h3>How to read this risk level</h3><p>CyberShield uses local checks and cannot guarantee that an item is safe.</p></div></div>
     <p class="result-summary">
-      {% if details.nessus_findings %}The overall level reflects the highest Nessus severity included in this import. It is a source scanner result, not an independent CyberShield verification.
+      {% if details.nessus_findings %}The overall level reflects the highest severity included in this import. It is a source scanner result, not an independent CyberShield verification.
       {% elif scan.risk|risk_level == 'Info' and scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Report found' and details.get('virustotal', {}).get('stats', {}).get('malicious', 0) == 0 and details.get('virustotal', {}).get('stats', {}).get('suspicious', 0) == 0 and details.get('virustotal', {}).get('stats', {}).values()|sum > 0 %}The returned CyberShield multi-engine results contain no malicious or suspicious verdicts. That is a positive result, but it cannot guarantee a file is safe; review the engine counts and local findings above.
       {% elif scan.risk|risk_level == 'Info' and scan.module == 'File Analyzer' and details.get('virustotal', {}).get('status') == 'Submitted' %}The local checks found no configured warning, but the CyberShield multi-engine analysis is still pending. No clean verdict is available yet.
       {% elif scan.risk|risk_level == 'Info' %}Info means these checks found no configured warning. The item may still be risky because live reputation and antivirus checks were not performed.

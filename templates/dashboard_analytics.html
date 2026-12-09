@@ -64,7 +64,7 @@
       <div class="module-chart-list">
         {% for item in dashboard_data.module_data %}
           <div class="module-chart-row">
-            <span>{{ item.label }}</span>
+            <span>{{ item.label|module_label }}</span>
             <div class="module-chart-track"><i class="module-chart-fill module-fill-{{ loop.index }}" style="width: {{ item.percent }}%"></i></div>
             <strong>{{ item.count }}</strong>
           </div>

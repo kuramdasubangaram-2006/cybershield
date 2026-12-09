@@ -18,7 +18,7 @@
     <div class="panel-heading"><div><h3>Scans by module</h3><p>Counts for the records visible to your account.</p></div></div>
     {% if module_counts %}
       <div class="table-responsive"><table class="data-table"><thead><tr><th>Module</th><th>Scan count</th></tr></thead><tbody>
-        {% for module, count in module_counts|dictsort %}<tr><td>{{ module }}</td><td>{{ count }}</td></tr>{% endfor %}
+        {% for module, count in module_counts|dictsort %}<tr><td>{{ module|module_label }}</td><td>{{ count }}</td></tr>{% endfor %}
       </tbody></table></div>
     {% else %}
       <div class="empty-state"><strong>No scans to report yet</strong><p>After you use an analysis tool, its result will be included here.</p></div>

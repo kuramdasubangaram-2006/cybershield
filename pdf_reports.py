@@ -151,10 +151,12 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
     def paragraph(value, style=body_style):
         text = _pdf_text(value)
         text = text.replace("VirusTotal", "CyberShield multi-engine")
+        text = text.replace("Nessus", "scanner")
         return Paragraph(escape(text).replace("\n", "<br/>"), style)
 
     def add_section(title, lines):
         title = title.replace("VirusTotal", "CyberShield multi-engine")
+        title = title.replace("Nessus", "scanner")
         story.append(Paragraph(escape(title), heading_style))
         if not lines:
             story.append(paragraph("No details were saved for this section.", small_style))
@@ -162,9 +164,11 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
         for line in lines:
             text = _pdf_text(line)
             text = text.replace("VirusTotal", "CyberShield multi-engine")
+            text = text.replace("Nessus", "scanner")
             story.append(Paragraph("- " + escape(text).replace("\n", "<br/>"), body_style))
 
     target = scan["target"]
+    target = target.replace("Nessus report:", "Scanner report:")
     if scan["module"] == "URL Scanner":
         parsed_target = urlsplit(target if "://" in target else f"https://{target}")
         target = urlunsplit((parsed_target.scheme, parsed_target.netloc, parsed_target.path, "", ""))
@@ -182,7 +186,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             "These results do not guarantee safety."
         )
     summary_rows = [
-        [paragraph("Module", small_style), paragraph(scan["module"], body_style)],
+        [paragraph("Module", small_style), paragraph("Log Analysis" if scan["module"] == "Nessus Report" else scan["module"], body_style)],
         [paragraph("Risk", small_style), paragraph(risk_label, body_style)],
         [paragraph("Scanned", small_style), paragraph(f"{formatted_time} IST", body_style)],
         [paragraph("Target", small_style), paragraph(target, body_style)],
@@ -267,9 +271,9 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             for item in details["findings"] if isinstance(item, dict)
         ])
     if details.get("nessus_findings"):
-        story.append(Paragraph("Nessus source severity distribution", heading_style))
+        story.append(Paragraph("Imported scanner severity distribution", heading_style))
         story.append(_severity_summary_chart(details.get("nessus_counts") or {}))
-        story.append(paragraph("Counts and severities are imported from the uploaded Nessus report. CyberShield did not run a network scan or independently verify the listed findings.", small_style))
+        story.append(paragraph("Counts and severities are imported from the uploaded scanner report. CyberShield did not run a network scan or independently verify the listed findings.", small_style))
         for index, finding in enumerate(details["nessus_findings"], start=1):
             plugin_name = _pdf_text(finding.get("plugin_name", "Unnamed finding"))
             plugin_id = _pdf_text(finding.get("plugin_id", "Not provided"))
@@ -353,7 +357,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             story.append(Paragraph("Recommended actions", heading_style))
             for action_number, item in enumerate(recommendations[:5], start=1):
                 story.append(paragraph(f"{action_number}. {item}", small_style))
-        story.append(paragraph("CVE/CVSS values appear only when supplied. CVSS v3.1 is calculated only from a complete supplied vector; vulnerabilities and affected assets are not independently verified. This is a log review, not a Nessus scan.", small_style))
+        story.append(paragraph("CVE/CVSS values appear only when supplied. CVSS v3.1 is calculated only from a complete supplied vector; vulnerabilities and affected assets are not independently verified. This is a log review, not a scanner run.", small_style))
 
     if details.get("log_events") and scan["module"] != "Log Analysis":
         events = details["log_events"]

@@ -67,6 +67,11 @@ def risk_level(value):
     }.get(str(value).lower(), str(value).title())
 
 
+def display_module_name(value):
+    """Keep imported scanner reports grouped under the Log Analysis tool."""
+    return "Log Analysis" if value == "Nessus Report" else value
+
+
 def ensure_saved_log_summaries(details):
     """Build missing report charts from already-saved parsed log events only."""
     events = details.get("log_events")
@@ -144,14 +149,14 @@ def dashboard_analytics(db, user_id=None):
             degrees = next_degrees
     risk_gradient = f"conic-gradient({', '.join(stops)})" if stops else ""
 
-    module_order = ("URL Scanner", "File Analyzer", "Log Analysis", "Nessus Report")
+    module_order = ("URL Scanner", "File Analyzer", "Log Analysis")
     module_counts = {name: 0 for name in module_order}
     for row in module_rows:
-        name = row["module"]
+        name = display_module_name(row["module"])
         module_counts[name] = module_counts.get(name, 0) + row["count"]
     module_total = sum(module_counts.values())
     module_data = [
-        {"label": name, "count": count, "percent": round(count * 100 / module_total, 1) if module_total else 0}
+        {"label": display_module_name(name), "count": count, "percent": round(count * 100 / module_total, 1) if module_total else 0}
         for name, count in module_counts.items()
     ]
 
@@ -881,6 +886,7 @@ def create_app():
     init_db(app)
     app.jinja_env.filters["ist_datetime"] = ist_datetime
     app.jinja_env.filters["risk_level"] = risk_level
+    app.jinja_env.filters["module_label"] = display_module_name
 
     oauth = None
     if OAuth is None:
@@ -1932,14 +1938,14 @@ def create_app():
                     if len(nessus_content) > 10 * 1024 * 1024:
                         input_valid = False
                         nessus_content = None
-                        flash("Nessus report is too large. Maximum size is 10 MB.", "error")
+                        flash("Scanner report is too large. Maximum size is 10 MB.", "error")
                     elif not nessus_content.strip():
                         input_valid = False
                         nessus_content = None
-                        flash("The selected Nessus report is empty.", "error")
+                        flash("The selected scanner report is empty.", "error")
                 elif suffix not in {".log", ".txt", ".json", ".jsonl", ".csv"}:
                     input_valid = False
-                    flash("Choose a .nessus, .log, .txt, .json, .jsonl, or .csv file.", "error")
+                    flash("Choose a supported scanner XML report or a .log, .txt, .json, .jsonl, or .csv file.", "error")
                 else:
                     raw_log = uploaded.stream.read(160001)
                     if len(raw_log) > 160000:
@@ -2358,7 +2364,11 @@ def create_app():
         writer.writerow(headers)
         for scan in scans:
             values = ([scan["email"]] if is_admin else []) + [
-                scan["module"], scan["target"], risk_level(scan["risk"]), scan["summary"], ist_datetime(scan["created_at"])
+                display_module_name(scan["module"]),
+                str(scan["target"]).replace("Nessus report:", "Scanner report:"),
+                risk_level(scan["risk"]),
+                str(scan["summary"]).replace("Nessus", "scanner"),
+                ist_datetime(scan["created_at"]),
             ]
             writer.writerow([safe_csv_cell(value) for value in values])
         report = io.BytesIO(output.getvalue().encode("utf-8-sig"))
@@ -2486,7 +2496,7 @@ def create_app():
         return render_template(
             "error.html",
             code=413,
-            message="The upload request is too large. File Analyzer accepts files up to 20 MB; Nessus XML reports are limited to 10 MB.",
+            message="The upload request is too large. File Analyzer accepts files up to 20 MB; scanner XML reports are limited to 10 MB.",
         ), 413
 
     return app

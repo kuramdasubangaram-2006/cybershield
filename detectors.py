@@ -1258,7 +1258,7 @@ def analyze_logs(value):
             "Common password, token, cookie, authorization, and secret fields are redacted. "
             "The report uses CVE identifiers and CVSS scores, vectors, and severity values found in the submitted logs. CVSS v3.1 Base is calculated only from a complete vector present in the input; CVSS v4 and unscored CVE IDs are recorded without inventing a score. "
             "CVE validity, affected products, and supplied scanner evidence are not independently verified. "
-            "No Nessus plugin scan, external CVE lookup, or live threat-intelligence query was performed."
+            "No scanner plugin scan, external CVE lookup, or live threat-intelligence query was performed."
         ),
     }
 
@@ -1266,9 +1266,9 @@ def analyze_logs(value):
 def analyze_nessus_report(content):
     """Parse a bounded Nessus v2 export without treating it as a live rescan."""
     if not isinstance(content, (bytes, bytearray)) or not content:
-        raise ValueError("Choose a non-empty Nessus .nessus report.")
+        raise ValueError("Choose a non-empty scanner XML report.")
     if len(content) > 10 * 1024 * 1024:
-        raise ValueError("Nessus report is too large. Maximum size is 10 MB.")
+        raise ValueError("Scanner report is too large. Maximum size is 10 MB.")
 
     try:
         if content.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -1276,15 +1276,15 @@ def analyze_nessus_report(content):
         else:
             xml_text = bytes(content).decode("utf-8-sig")
     except UnicodeDecodeError as error:
-        raise ValueError("Nessus report must be encoded as UTF-8 or UTF-16 XML.") from error
+        raise ValueError("Scanner report must be encoded as UTF-8 or UTF-16 XML.") from error
     if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml_text, re.IGNORECASE):
-        raise ValueError("Nessus reports with DTD or custom entity declarations are not supported.")
+        raise ValueError("Scanner reports with DTD or custom entity declarations are not supported.")
     try:
         root = ET.fromstring(bytes(content))
     except ET.ParseError as error:
-        raise ValueError("The uploaded file is not valid Nessus XML.") from error
+        raise ValueError("The uploaded file is not valid scanner XML.") from error
     if root.tag.rsplit("}", 1)[-1] != "NessusClientData_v2":
-        raise ValueError("The XML root is not a Nessus v2 report.")
+        raise ValueError("The XML root is not a supported scanner report format.")
 
     def child_text(node, name, default=""):
         if node is None:
@@ -1314,7 +1314,7 @@ def analyze_nessus_report(content):
         ][:limit]
 
     reports = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "Report"]
-    report_name = reports[0].get("name", "Nessus scan") if reports else "Nessus scan"
+    report_name = reports[0].get("name", "Imported scan") if reports else "Imported scan"
     host_nodes = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "ReportHost"]
     severity_labels = {0: "Info", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
     risk_labels = {0: "Normal", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
@@ -1388,7 +1388,7 @@ def analyze_nessus_report(content):
 
             findings.append({
                 "plugin_id": item.get("pluginID", "Not provided")[:80],
-                "plugin_name": item.get("pluginName", "Unnamed Nessus finding")[:300],
+                "plugin_name": item.get("pluginName", "Unnamed scanner finding")[:300],
                 "plugin_family": item.get("pluginFamily", "Not provided")[:200],
                 "severity": severity,
                 "severity_number": scanner_severity if scanner_severity in severity_labels else None,
@@ -1436,14 +1436,14 @@ def analyze_nessus_report(content):
             })
 
     if not host_nodes:
-        raise ValueError("The Nessus report contains no scan hosts.")
+        raise ValueError("The scanner report contains no scan hosts.")
     if total_items == 0:
-        raise ValueError("The Nessus report contains no scan findings.")
+        raise ValueError("The scanner report contains no scan findings.")
 
     worst = risk_labels.get(highest_severity, "Normal")
     indicators = [
-        f"Imported {len(findings)} of {total_items} Nessus finding(s) across {len(assets)} asset(s).",
-        "Severity, plugin identifiers, CVEs, and supplied scores are shown as values from the uploaded Nessus report.",
+        f"Imported {len(findings)} of {total_items} scanner finding(s) across {len(assets)} asset(s).",
+        "Severity, plugin identifiers, CVEs, and supplied scores are shown as values from the uploaded scanner report.",
         "No new network scan, CVE database lookup, or independent verification was performed.",
     ]
     if truncated:
@@ -1454,11 +1454,11 @@ def analyze_nessus_report(content):
     report_name = _sanitize_log_line(report_name)[:300]
     return {
         "module": "Nessus Report",
-        "label": "Imported Nessus scan report",
+        "label": "Imported scanner report",
         "risk": worst,
-        "summary": f"Imported {len(findings)} of {total_items} Nessus finding(s) from {len(assets)} asset(s). Highest severity reported by Nessus: {severity_labels.get(highest_severity, 'Info')}.",
-        "explanation": "This result summarizes the supplied Nessus export. It does not run a scan or independently confirm that a listed vulnerability affects the asset.",
-        "analysis_scope": "This report is generated from findings in the imported Nessus v2 XML, including its CVE identifiers, scanner severity, and CVSS v2/v3/v4 values and vectors. CVSS v3.1 Base is recalculated only when a complete v3.1 vector is present; other scores remain source-reported. CVEs, affected assets, and plugin evidence are not independently verified; no CVE lookup or new network scan was performed.",
+        "summary": f"Imported {len(findings)} of {total_items} scanner finding(s) from {len(assets)} asset(s). Highest reported severity: {severity_labels.get(highest_severity, 'Info')}.",
+        "explanation": "This result summarizes the supplied scanner export. It does not run a scan or independently confirm that a listed vulnerability affects the asset.",
+        "analysis_scope": "This report is generated from findings in the imported scanner XML, including CVE identifiers, scanner severity, and supplied CVSS v2/v3/v4 values and vectors. CVSS v3.1 Base is recalculated only when a complete v3.1 vector is present; other scores remain source-reported. CVEs, affected assets, and plugin evidence are not independently verified; no CVE lookup or new network scan was performed.",
         "facts": {
             "Source report": report_name,
             "Assets reported": str(len(assets)),
@@ -1473,11 +1473,11 @@ def analyze_nessus_report(content):
             "CVSS validation": "CVSS v3.1 scores recalculated only from complete v3.1 vectors; other versions left as reported.",
         },
         "indicators": indicators,
-        "recommendations": ["Confirm each finding's asset, plugin output, and remediation status in the originating Nessus installation before acting."],
+        "recommendations": ["Confirm each finding's asset, plugin output, and remediation status in the originating scanner before acting."],
         "nessus_report_name": report_name,
         "nessus_findings": findings,
         "nessus_counts": counts,
         "nessus_total_items": total_items,
         "counts": counts,
-        "target": f"Nessus report: {report_name}",
+        "target": f"Scanner report: {report_name}",
     }
