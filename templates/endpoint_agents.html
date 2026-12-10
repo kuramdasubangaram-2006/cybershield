@@ -20,9 +20,9 @@
     <ol class="agent-setup-steps">
       <li>Create a device token below and copy it. Keep it private.</li>
       <li>Download the PowerShell agent. Open PowerShell using <strong>Run as administrator</strong>.</li>
-      <li>Run the commands below. When prompted, return here, click <strong>Copy token</strong>, then press Enter in PowerShell. Do not paste the token into chat.</li>
-      <li>Leave the PowerShell window open while monitoring.</li>
-      <li>Revoke the device here to stop it sending events. Stop the script on the device too.</li>
+      <li>Install background monitoring with the command below. When prompted, return here, click <strong>Copy token</strong>, then press Enter in PowerShell. Do not paste the token into chat.</li>
+      <li>The agent runs hidden and starts again when this Windows account signs in. You can close PowerShell after installation.</li>
+      <li>Use the stop or uninstall command below to stop monitoring. Revoke a device here to block event uploads, then permanently delete it and its saved event history if needed.</li>
     </ol>
     <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are allowed. If Windows firewall auditing is enabled, network events can include source/destination IPs, ports, protocol, and direction. Usernames and full event messages are not sent.</p>
     <div class="agent-action-row">
@@ -37,13 +37,17 @@
     </div>
     <div class="agent-command-guide">
       <h4>PowerShell commands</h4>
-      <p>Download the agent first. These commands run the newest downloaded copy. Execution Policy change applies only to this PowerShell window.</p>
+      <p>Download the agent first. Open PowerShell using <strong>Run as administrator</strong>. Installation stores the token encrypted for this Windows account and registers a hidden task.</p>
       <pre><code>cd "$env:USERPROFILE\Downloads"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code></pre>
       <p>If PowerShell asks for confirmation, type <code>Y</code> and press Enter. Then run:</p>
       <pre><code>$agentFile = Get-ChildItem "$env:USERPROFILE\Downloads\cybershield-windows-agent*.ps1" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-&amp; $agentFile.FullName</code></pre>
-      <p>At the token prompt, click <strong>Copy token</strong> above, switch back to PowerShell, and press Enter. The script reads it from your clipboard.</p>
+&amp; $agentFile.FullName -InstallBackground</code></pre>
+      <p>At the token prompt, click <strong>Copy token</strong> above, switch back to PowerShell, and press Enter. The agent installs and starts in the background.</p>
+      <p><strong>Stop:</strong></p>
+      <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground</code></pre>
+      <p><strong>Uninstall and remove the saved token:</strong></p>
+      <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -UninstallBackground</code></pre>
     </div>
   </section>
   <section class="content-panel agent-report-panel">
@@ -62,7 +66,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code></pre>
             <td><strong>Last check-in:</strong> {{ agent.last_seen_at|ist_datetime if agent.last_seen_at else "Not received" }}<br><strong>Last event:</strong> {{ agent.last_event_at|ist_datetime if agent.last_event_at else "No events received" }}</td>
             <td><strong>Version:</strong> {{ agent.agent_version or "Not reported by agent yet" }}<br><strong>Windows log read:</strong> {% if agent.warning_channels %}<span class="agent-status-warning">Agent reported warning: {{ agent.warning_channels|replace('Security', 'Security log')|replace('Defender', 'Defender log') }}</span>{% elif agent.agent_version %}No read warnings reported{% else %}Not reported yet{% endif %}</td>
             <td>{{ agent.created_at|ist_datetime }}</td>
-            <td>{% if not agent.revoked_at %}<form method="post" action="{{ url_for('revoke_agent', agent_id=agent.id) }}" onsubmit="return confirm('Revoke this device token? The agent will stop sending events.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Revoke</button></form>{% else %}—{% endif %}</td>
+            <td>{% if not agent.revoked_at %}<form method="post" action="{{ url_for('revoke_agent', agent_id=agent.id) }}" onsubmit="return confirm('Revoke this device token? The agent will stop sending events.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Revoke</button></form>{% else %}<form method="post" action="{{ url_for('delete_agent', agent_id=agent.id) }}" onsubmit="return confirm('Permanently delete this revoked device and all its saved event history? This cannot be undone.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Delete</button></form>{% endif %}</td>
           </tr>
         {% endfor %}
       </tbody></table></div>

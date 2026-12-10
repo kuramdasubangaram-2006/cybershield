@@ -1402,6 +1402,24 @@ def create_app():
         flash("Agent access revoked. Remove the agent from that Windows device too.", "success")
         return redirect(url_for("manage_agents"))
 
+    @app.post("/account/agents/<int:agent_id>/delete")
+    @login_required
+    def delete_agent(agent_id):
+        if not validate_csrf():
+            abort(400)
+        user = get_current_user()
+        db = get_db()
+        result = db.execute(
+            "DELETE FROM endpoint_agents WHERE id = ? AND user_id = ? AND revoked_at IS NOT NULL",
+            (agent_id, user["id"]),
+        )
+        if result.rowcount:
+            db.commit()
+            flash("Revoked device and its saved event history were permanently deleted.", "success")
+        else:
+            flash("Only a revoked device belonging to your account can be deleted.", "error")
+        return redirect(url_for("manage_agents"))
+
     @app.get("/account/agents/windows-agent.ps1")
     @login_required
     def download_windows_agent():

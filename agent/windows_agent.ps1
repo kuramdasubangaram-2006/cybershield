@@ -1,4 +1,4 @@
-# CyberShield Windows event agent (foreground MVP).
+# CyberShield Windows event agent (foreground and background modes).
 # Collects only a fixed set of Windows Security and Defender event IDs.
 # It never sends usernames or complete event messages and accepts no remote commands.
 
@@ -7,31 +7,94 @@ param(
     [ValidateSet('https://cybershield-kb.onrender.com/api/agent/events')]
     [string]$Endpoint = 'https://cybershield-kb.onrender.com/api/agent/events',
     [ValidateRange(5, 300)]
-    [int]$IntervalSeconds = 15
+    [int]$IntervalSeconds = 15,
+    [switch]$InstallBackground,
+    [switch]$Background,
+    [switch]$StopBackground,
+    [switch]$UninstallBackground
 )
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.1.0'
+$AgentVersion = '1.2.0'
+$TaskName = 'CyberShieldWindowsAgent'
+$stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
+$statePath = Join-Path $stateDirectory 'windows-agent-state.json'
+$tokenPath = Join-Path $stateDirectory 'windows-agent-token.dat'
+$installedScriptPath = Join-Path $stateDirectory 'windows-agent.ps1'
+
+function Test-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+if ($StopBackground -or $UninstallBackground) {
+    if (-not (Test-Administrator)) { throw 'Open PowerShell using Run as administrator, then run this command again.' }
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($UninstallBackground) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false }
+        Write-Host $(if ($UninstallBackground) { 'CyberShield background monitoring was uninstalled.' } else { 'CyberShield background monitoring was stopped.' }) -ForegroundColor Cyan
+    }
+    else { Write-Host 'The CyberShield background task is not installed.' -ForegroundColor Yellow }
+    if ($UninstallBackground) {
+        Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $installedScriptPath -Force -ErrorAction SilentlyContinue
+    }
+    exit 0
+}
 
 Write-Host 'CyberShield Windows monitoring agent' -ForegroundColor Cyan
 Write-Host 'This agent sends only selected Windows event metadata over HTTPS.'
 Write-Host 'It does not send usernames, full event messages, or accept remote commands.'
-Write-Host 'Run this window as Administrator. Press Ctrl+C to stop.'
-try {
-    [void](Read-Host 'In CyberShield click Copy token, then press Enter here')
-    $agentToken = ([string](Get-Clipboard -Raw)).Trim()
+if ($InstallBackground) {
+    if (-not (Test-Administrator)) { throw 'Open PowerShell using Run as administrator before installing background monitoring.' }
+    try {
+        [void](Read-Host 'In CyberShield click Copy token, then press Enter here')
+        $agentToken = ([string](Get-Clipboard -Raw)).Trim()
+    }
+    catch { throw 'Could not read the clipboard. Copy the device token in CyberShield and try again.' }
 }
-catch {
-    throw 'Could not read the clipboard. Copy the device token in CyberShield and try again.'
+elseif ($Background) {
+    if (-not (Test-Path -LiteralPath $tokenPath)) { throw 'The saved device token is missing. Reinstall background monitoring from CyberShield.' }
+    try {
+        $secureToken = Get-Content -LiteralPath $tokenPath -Raw | ConvertTo-SecureString
+        $agentToken = [System.Net.NetworkCredential]::new('', $secureToken).Password
+    }
+    catch { throw 'The saved device token could not be decrypted for this Windows account. Reinstall background monitoring.' }
+}
+else {
+    Write-Host 'Run this window as Administrator. Press Ctrl+C to stop.'
+    try {
+        [void](Read-Host 'In CyberShield click Copy token, then press Enter here')
+        $agentToken = ([string](Get-Clipboard -Raw)).Trim()
+    }
+    catch { throw 'Could not read the clipboard. Copy the device token in CyberShield and try again.' }
 }
 if ($agentToken -notmatch '^[A-Za-z0-9_-]{32,128}$') {
     throw 'The clipboard does not contain a valid device token. Copy it with the CyberShield Copy token button and try again.'
 }
 
-$stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
-$statePath = Join-Path $stateDirectory 'windows-agent-state.json'
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+if ($InstallBackground) {
+    $secureToken = ConvertTo-SecureString -String $agentToken -AsPlainText -Force
+    $secureToken | ConvertFrom-SecureString | Set-Content -LiteralPath $tokenPath -Encoding ascii
+    Copy-Item -LiteralPath $PSCommandPath -Destination $installedScriptPath -Force
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $actionArguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$installedScriptPath`" -Background"
+    $action = New-ScheduledTaskAction -Execute $powershellPath -Argument $actionArguments
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
+    $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $TaskName
+    Write-Host 'Background monitoring is installed and started. You can close this PowerShell window.' -ForegroundColor Green
+    Write-Host 'It will start again when this Windows account signs in. Use -StopBackground to stop it or -UninstallBackground to remove it.' -ForegroundColor Cyan
+    exit 0
+}
+
 $state = @{ Cursors = @{} }
 if (Test-Path -LiteralPath $statePath) {
     try {
