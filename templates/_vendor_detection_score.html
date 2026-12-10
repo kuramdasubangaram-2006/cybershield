@@ -1,0 +1,18 @@
+{% set vendor_stats = vendor_report.get('stats', {}) %}
+{% set malicious_count = vendor_stats.get('malicious', 0) %}
+{% set suspicious_count = vendor_stats.get('suspicious', 0) %}
+{% set harmless_count = vendor_stats.get('harmless', 0) %}
+{% set undetected_count = vendor_stats.get('undetected', 0) %}
+{% set assessed_count = malicious_count + suspicious_count + harmless_count + undetected_count %}
+{% if assessed_count > 0 %}
+  {% set flagged_percent = (malicious_count * 100 / assessed_count)|round(1) %}
+  <section class="vendor-detection-card" aria-label="{{ malicious_count }} of {{ assessed_count }} reporting security vendors flagged this item as malicious">
+    <div class="vendor-detection-gauge" style="--detection-percent:{{ flagged_percent }}%">
+      <div><strong>{{ malicious_count }}<span>/ {{ assessed_count }}</span></strong><small>Vendors flagged</small></div>
+    </div>
+    <div class="vendor-detection-details">
+      <strong>{{ malicious_count }}/{{ assessed_count }} security vendors flagged this item as malicious</strong>
+      <small>Counts use engines that returned a verdict. Unavailable engines are excluded. This is a vendor detection ratio, not a probability or CVSS score.</small>
+    </div>
+  </section>
+{% endif %}

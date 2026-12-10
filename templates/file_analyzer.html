@@ -43,7 +43,7 @@
           <p><strong>{% if result.virustotal.status == 'Submitted' %}Scanning{% else %}{{ result.virustotal.status }}{% endif %}</strong>{% if result.virustotal.http_status %} (HTTP {{ result.virustotal.http_status }}){% endif %}</p>
           {% if result.virustotal.status == 'Report found' %}
             {% set vt_total = result.virustotal.stats.values()|sum %}
-            {% set community_report = result.virustotal %}{% include '_community_score.html' %}
+            {% set vendor_report = result.virustotal %}{% include '_vendor_detection_score.html' %}
             {% set vt_mal = result.virustotal.stats.get('malicious', 0) %}
             {% set vt_susp = result.virustotal.stats.get('suspicious', 0) %}
             {% set vt_clean = result.virustotal.stats.get('harmless', 0) %}
