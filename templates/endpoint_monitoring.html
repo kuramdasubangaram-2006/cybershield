@@ -30,8 +30,8 @@
     <table class="data-table"><thead><tr><th data-agent-stats-heading>Group</th><th>Count</th></tr></thead><tbody data-agent-stats></tbody></table>
   </div>
   <div class="table-responsive" data-agent-events-wrap>
-    <table class="data-table"><thead><tr><th data-field="device">Device</th>{% if current_user.role == 'admin' %}<th data-field="account_email">Account</th>{% endif %}<th data-field="event_id">Event ID</th><th data-field="log_source">Log source</th><th data-field="record_id">Record ID</th><th data-field="event_name">Event</th><th data-field="source_address">Source IP:port</th><th data-field="destination_address">Destination IP:port</th><th data-field="network_context">Direction / protocol</th><th data-field="alert_level">Severity</th><th data-field="event_time">Event time</th><th data-field="details">Details</th></tr></thead>
-      <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}12{% else %}11{% endif %}">Loading event feed…</td></tr></tbody>
+    <table class="data-table"><thead><tr><th data-field="device">Device</th>{% if current_user.role == 'admin' %}<th data-field="account_email">Account</th>{% endif %}<th data-field="event_id">Event ID</th><th data-field="log_source">Log source</th><th data-field="record_id">Record ID</th><th data-field="event_name">Event</th><th data-field="source_ip">Source IP</th><th data-field="source_port">Source port</th><th data-field="destination_ip">Destination IP</th><th data-field="destination_port">Destination port</th><th data-field="network_direction">Direction</th><th data-field="network_protocol">Protocol</th><th data-field="alert_level">Severity</th><th data-field="event_time">Event time</th><th data-field="details">Details</th></tr></thead>
+      <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}15{% else %}14{% endif %}">Loading event feed…</td></tr></tbody>
     </table>
   </div>
   <p class="scanner-privacy-note">These are events reported by the paired agent and matched against CyberShield’s limited local rules. This is not a full antivirus or network-wide verdict.</p>

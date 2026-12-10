@@ -82,9 +82,12 @@ document.addEventListener("DOMContentLoaded", () => {
       cell(row, event.log_source, null, "log_source");
       cell(row, event.record_id, null, "record_id");
       cell(row, event.event_name, null, "event_name");
-      cell(row, event.source_port ? `${event.source_ip}:${event.source_port}` : event.source_ip, null, "source_address");
-      cell(row, event.destination_port ? `${event.destination_ip}:${event.destination_port}` : event.destination_ip, null, "destination_address");
-      cell(row, [event.network_direction, event.network_protocol].filter(Boolean).join(" / ") || "Not present", null, "network_context");
+      cell(row, event.source_ip || "Not present", null, "source_ip");
+      cell(row, event.source_port == null ? "Not present" : event.source_port, null, "source_port");
+      cell(row, event.destination_ip || "Not present", null, "destination_ip");
+      cell(row, event.destination_port == null ? "Not present" : event.destination_port, null, "destination_port");
+      cell(row, event.network_direction || "Not present", null, "network_direction");
+      cell(row, event.network_protocol || "Not present", null, "network_protocol");
       const alertLevel = event.alert_level || "Info";
       const severity = cell(row, alertLevel, null, "alert_level");
       if (["Critical", "High", "Medium", "Low", "Info"].includes(alertLevel)) {
