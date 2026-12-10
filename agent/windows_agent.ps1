@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.2.0'
+$AgentVersion = '1.2.1'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -59,10 +59,11 @@ if ($InstallBackground) {
 elseif ($Background) {
     if (-not (Test-Path -LiteralPath $tokenPath)) { throw 'The saved device token is missing. Reinstall background monitoring from CyberShield.' }
     try {
-        $secureToken = Get-Content -LiteralPath $tokenPath -Raw | ConvertTo-SecureString
+        $encryptedToken = (Get-Content -LiteralPath $tokenPath -Raw -ErrorAction Stop).Trim()
+        $secureToken = ConvertTo-SecureString -String $encryptedToken -ErrorAction Stop
         $agentToken = [System.Net.NetworkCredential]::new('', $secureToken).Password
     }
-    catch { throw 'The saved device token could not be decrypted for this Windows account. Reinstall background monitoring.' }
+    catch { throw "The saved device token could not be decrypted: $($_.Exception.Message)" }
 }
 else {
     Write-Host 'Run this window as Administrator. Press Ctrl+C to stop.'
@@ -79,7 +80,8 @@ if ($agentToken -notmatch '^[A-Za-z0-9_-]{32,128}$') {
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 if ($InstallBackground) {
     $secureToken = ConvertTo-SecureString -String $agentToken -AsPlainText -Force
-    $secureToken | ConvertFrom-SecureString | Set-Content -LiteralPath $tokenPath -Encoding ascii
+    $encryptedToken = ConvertFrom-SecureString -SecureString $secureToken
+    Set-Content -LiteralPath $tokenPath -Value $encryptedToken -Encoding ascii -NoNewline
     Copy-Item -LiteralPath $PSCommandPath -Destination $installedScriptPath -Force
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
