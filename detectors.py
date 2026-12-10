@@ -799,10 +799,11 @@ def analyze_logs(value):
     log_events = []
     # Keep source log priority separate from CVSS vulnerability severity.
     # A log's INFO/ERROR level is not itself a CVSS risk score.
-    log_severity_counts = {label: 0 for label in ("Info", "Low", "Medium", "High", "Critical", "Unclassified")}
+    log_severity_counts = {label: 0 for label in ("Info", "Low", "Medium", "High", "Critical")}
     cvss_severity_counts = {label: 0 for label in ("None", "Low", "Medium", "High", "Critical")}
     log_severity_aliases = {
-        "INFO": "Info", "INFORMATIONAL": "Info", "NOTICE": "Info",
+        "INFO": "Info", "INFORMATIONAL": "Info", "NOTICE": "Info", "WARNING": "Info",
+        "WARN": "Info", "DEBUG": "Info", "VERBOSE": "Info",
         "LOW": "Low", "MEDIUM": "Medium", "MODERATE": "Medium",
         "HIGH": "High", "CRITICAL": "Critical", "CRIT": "Critical",
         "ALERT": "Critical", "EMERGENCY": "Critical", "FATAL": "Critical",
@@ -1017,7 +1018,7 @@ def analyze_logs(value):
         protocol_match = protocol_pattern.search(line)
         severity_match = severity_pattern.search(line)
         event_severity = severity_match.group(1).upper() if severity_match else str(severity_value).upper() if severity_value else "Not specified"
-        normalized_log_severity = log_severity_aliases.get(event_severity, "Unclassified")
+        normalized_log_severity = log_severity_aliases.get(event_severity, "Info")
         log_severity_counts[normalized_log_severity] += 1
         calculated_cvss_severity = cvss_severity(computed_cvss31) if computed_cvss31 is not None else None
         if calculated_cvss_severity in cvss_severity_counts:
@@ -1028,7 +1029,7 @@ def analyze_logs(value):
             "timestamp_status": timestamp_status,
             "event_id": event_id,
             "event": event_name,
-                "severity": event_severity,
+                "severity": normalized_log_severity,
             "source_ip": source or "Not present",
             "source_port": str(source_port) if source_port is not None else "Not present",
             "destination_ip": destination or "Not present",

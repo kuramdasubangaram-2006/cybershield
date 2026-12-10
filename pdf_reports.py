@@ -25,19 +25,26 @@ def _pdf_text(value):
 
 def _severity_summary_chart(events):
     """Draw a compact pie chart using severity labels present in submitted logs."""
+    aliases = {
+        "CRITICAL": "Critical", "CRIT": "Critical", "ALERT": "Critical", "EMERGENCY": "Critical", "FATAL": "Critical",
+        "HIGH": "High", "MEDIUM": "Medium", "MODERATE": "Medium", "LOW": "Low",
+        "INFO": "Info", "INFORMATIONAL": "Info", "NOTICE": "Info", "WARNING": "Info", "WARN": "Info",
+        "DEBUG": "Info", "VERBOSE": "Info", "ERROR": "Info", "ERR": "Info", "NONE": "Info", "NOT SPECIFIED": "Info",
+    }
+    normalized = Counter()
     if isinstance(events, dict):
-        labels = Counter({str(label).upper(): int(count) for label, count in events.items()})
+        for label, count in events.items():
+            try:
+                normalized[aliases.get(str(label).upper(), "Info")] += int(count)
+            except (TypeError, ValueError):
+                continue
     else:
-        labels = Counter(
-            str(event.get("severity") or "Not specified").upper()
-            for event in events
-        )
-    order = ["CRITICAL", "HIGH", "MEDIUM", "WARNING", "ERROR", "NOTICE", "INFO", "LOW", "INFORMATIONAL", "UNCLASSIFIED", "NONE", "DEBUG", "NOT SPECIFIED"]
-    rows = sorted(labels.items(), key=lambda item: (order.index(item[0]) if item[0] in order else len(order), item[0]))
-    chart_rows = [(label, count) for label, count in rows if count > 0]
-    standard_rows = [(label, labels.get(label, 0)) for label in ("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")]
-    other_rows = [(label, count) for label, count in rows if label not in {"INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"} and count > 0]
-    legend_rows = standard_rows + other_rows
+        for event in events:
+            raw = str(event.get("severity") or "Info").upper()
+            normalized[aliases.get(raw, "Info")] += 1
+    labels = Counter({label: normalized.get(label, 0) for label in ("Critical", "High", "Medium", "Low", "Info")})
+    chart_rows = [(label.upper(), labels[label]) for label in ("Critical", "High", "Medium", "Low", "Info") if labels[label] > 0]
+    legend_rows = chart_rows
     width = 174 * mm
     height = 62 * mm
     drawing = Drawing(width, height)
@@ -45,16 +52,8 @@ def _severity_summary_chart(events):
         "CRITICAL": colors.HexColor("#bd2633"),
         "HIGH": colors.HexColor("#dc5a36"),
         "MEDIUM": colors.HexColor("#d58b16"),
-        "WARNING": colors.HexColor("#d58b16"),
-        "ERROR": colors.HexColor("#dc5a36"),
-        "NOTICE": colors.HexColor("#247aa5"),
-        "INFO": colors.HexColor("#34865a"),
-        "LOW": colors.HexColor("#34865a"),
-        "INFORMATIONAL": colors.HexColor("#718397"),
-        "UNCLASSIFIED": colors.HexColor("#718397"),
-        "NONE": colors.HexColor("#718397"),
-        "DEBUG": colors.HexColor("#718397"),
-        "NOT SPECIFIED": colors.HexColor("#718397"),
+        "LOW": colors.HexColor("#36a58a"),
+        "INFO": colors.HexColor("#247aa5"),
     }
     if chart_rows:
         pie = Pie()
@@ -365,7 +364,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
             story.append(KeepTogether([
                 Paragraph("Log severity distribution", heading_style),
                 _severity_summary_chart(details["log_severity_counts"]),
-                paragraph("Counts use severity labels present in each log line. Warning and other non-standard labels remain Unclassified; they are not converted into CVSS levels.", small_style),
+                paragraph("Missing or unmapped log severity labels are grouped under Info. Log severity is separate from CVSS vulnerability severity.", small_style),
             ]))
         log_section_heading = Paragraph("Parsed log events and network details", heading_style)
         for event_index, event in enumerate(events):

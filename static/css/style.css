@@ -1079,7 +1079,7 @@ body.login-page .account-switch a:hover { color: #b4efff; text-decoration: under
 .nessus-severity-track { height: 9px; overflow: hidden; border-radius: 99px; background: rgba(132,152,176,.16); }
 .nessus-severity-track > span { display: block; height: 100%; min-width: 2px; border-radius: inherit; }
 .nessus-bar-informational { background: #7f92aa; }
-.nessus-bar-info, .nessus-bar-none, .nessus-bar-unclassified { background: #7f92aa; }
+.nessus-bar-info, .nessus-bar-none { background: #7f92aa; }
 .nessus-bar-low { background: #56bded; }
 .nessus-bar-medium { background: #b784f5; }
 .nessus-bar-high { background: #ffad4b; }
@@ -1801,8 +1801,6 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .dashboard-page .dashboard-content.scan-detail-page .nessus-bar-none,
 .dashboard-page .dashboard-content .report-result .nessus-bar-info,
 .dashboard-page .dashboard-content .report-result .nessus-bar-none { background: #94a8c4; color: #94a8c4; }
-.dashboard-page .dashboard-content.scan-detail-page .nessus-bar-unclassified,
-.dashboard-page .dashboard-content .report-result .nessus-bar-unclassified { background: #7286a6; color: #7286a6; }
 .dashboard-page .dashboard-content.scan-detail-page .nessus-bar-low,
 .dashboard-page .dashboard-content .report-result .nessus-bar-low { background: #49c7ff; color: #49c7ff; }
 .dashboard-page .dashboard-content.scan-detail-page .nessus-bar-medium,
@@ -1890,7 +1888,6 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .dashboard-page .dashboard-content .report-result .cve-reference { color: #72dcff; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 :root {
   --severity-info: #8da6c4;
-  --severity-unclassified: #667c9d;
   --severity-low: #49c7ff;
   --severity-medium: #a981ff;
   --severity-high: #ffb84d;
@@ -1905,7 +1902,6 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .severity-legend li { display: inline-flex; align-items: center; gap: 7px; }
 .severity-swatch { width: 10px; height: 10px; border-radius: 3px; }
 .severity-swatch-info { background: var(--severity-info); }
-.severity-swatch-unclassified { background: var(--severity-unclassified); }
 .severity-swatch-low { background: var(--severity-low); }
 .severity-swatch-medium { background: var(--severity-medium); }
 .severity-swatch-high { background: var(--severity-high); }

@@ -78,19 +78,28 @@ def ensure_saved_log_summaries(details):
     if not isinstance(events, list) or not events:
         return details
 
-    if not details.get("log_severity_counts"):
-        counts = {label: 0 for label in ("Info", "Low", "Medium", "High", "Critical", "Unclassified")}
-        aliases = {
-            "INFO": "Info", "INFORMATIONAL": "Info", "LOW": "Low", "MEDIUM": "Medium",
-            "MODERATE": "Medium", "HIGH": "High", "CRITICAL": "Critical", "CRIT": "Critical",
-            "ALERT": "Critical", "EMERGENCY": "Critical", "FATAL": "Critical",
-        }
+    counts = {label: 0 for label in ("Info", "Low", "Medium", "High", "Critical")}
+    aliases = {
+        "INFO": "Info", "INFORMATIONAL": "Info", "NOTICE": "Info", "WARNING": "Info",
+        "WARN": "Info", "DEBUG": "Info", "VERBOSE": "Info", "NOT SPECIFIED": "Info",
+        "NONE": "Info", "LOW": "Low", "MEDIUM": "Medium",
+        "MODERATE": "Medium", "HIGH": "High", "CRITICAL": "Critical", "CRIT": "Critical",
+        "ALERT": "Critical", "EMERGENCY": "Critical", "FATAL": "Critical",
+    }
+    saved_counts = details.get("log_severity_counts")
+    if isinstance(saved_counts, dict) and saved_counts:
+        for raw, count in saved_counts.items():
+            try:
+                counts[aliases.get(str(raw).upper(), "Info")] += int(count)
+            except (TypeError, ValueError):
+                continue
+    else:
         for event in events:
             if not isinstance(event, dict):
                 continue
-            raw = str(event.get("severity") or "").upper()
-            counts[aliases.get(raw, "Unclassified")] += 1
-        details["log_severity_counts"] = counts
+            raw = str(event.get("severity") or "Info").upper()
+            counts[aliases.get(raw, "Info")] += 1
+    details["log_severity_counts"] = counts
 
     if not details.get("cvss_severity_counts"):
         counts = {label: 0 for label in ("None", "Low", "Medium", "High", "Critical")}
@@ -644,7 +653,7 @@ def _agent_spl_filter(query, is_admin, record_id_expression):
         "record_id": record_id_expression,
         "device": "agents.name",
         "host": "agents.name",
-        "severity": "COALESCE(events.alert_level, 'Unclassified')",
+        "severity": "COALESCE(events.alert_level, 'Info')",
         "source_ip": "events.source_ip",
         "src_ip": "events.source_ip",
         "destination_ip": "events.destination_ip",
@@ -663,7 +672,7 @@ def _agent_spl_filter(query, is_admin, record_id_expression):
         "COALESCE(events.alert_text, '')", "COALESCE(events.source_ip, '')",
         "COALESCE(events.destination_ip, '')", "COALESCE(events.network_protocol, '')",
         "COALESCE(events.network_direction, '')", "CAST(events.event_id AS TEXT)",
-        "COALESCE(events.alert_level, 'Unclassified')",
+        "COALESCE(events.alert_level, 'Info')",
     ]
     if is_admin:
         fields["account"] = "users.email"
@@ -767,12 +776,12 @@ def _agent_spl_query(query, is_admin, record_id_expression):
     }
     sort_fields = {
         "event_time": "events.event_time", "_time": "events.event_time",
-        "event_id": "events.event_id", "severity": "COALESCE(events.alert_level, 'Unclassified')",
+        "event_id": "events.event_id", "severity": "COALESCE(events.alert_level, 'Info')",
         "device": "agents.name", "host": "agents.name",
     }
     stats_fields = {
         "event_id": ("event_id", "CAST(events.event_id AS TEXT)"),
-        "severity": ("severity", "COALESCE(events.alert_level, 'Unclassified')"),
+        "severity": ("severity", "COALESCE(events.alert_level, 'Info')"),
         "source_ip": ("source_ip", "events.source_ip"),
         "src_ip": ("source_ip", "events.source_ip"),
         "destination_ip": ("destination_ip", "events.destination_ip"),
@@ -1608,7 +1617,7 @@ def create_app():
                 "destination_port": row["destination_port"],
                 "network_protocol": row["network_protocol"] or "",
                 "network_direction": row["network_direction"] or "",
-                "alert_level": row["alert_level"] or "Unclassified",
+                "alert_level": row["alert_level"] or "Info",
                 "alert_text": row["alert_text"] or row["event_name"],
                 "agent_name": row["agent_name"],
             }
