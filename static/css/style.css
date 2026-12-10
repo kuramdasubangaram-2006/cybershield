@@ -2054,9 +2054,13 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .vendor-detection-details { display: grid; gap: 7px; }
 .vendor-detection-details > strong { color: #d6e4ff; font-size: .84rem; }
 .vendor-detection-details small { max-width: 290px; color: #adbed7; font-size: .68rem; line-height: 1.45; }
-.vendor-pending-state { margin: 10px 0; padding: 10px 12px; border-left: 3px solid #55b8ff; border-radius: 6px; background: rgba(27,101,150,.16); color: #c4d9f1; font-size: .82rem; }
+.vendor-pending-state { display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 10px 12px; border-left: 3px solid #55b8ff; border-radius: 6px; background: rgba(27,101,150,.16); color: #c4d9f1; font-size: .82rem; }
 .vendor-pending-state strong { display: block; margin-bottom: 3px; color: #83dcff; }
 .inline-refresh-form button[aria-busy="true"] { opacity: .72; cursor: wait; }
+.vendor-pending-spinner, .vendor-check-spinner { display: inline-block; width: 17px; height: 17px; flex: none; border: 2px solid rgba(130,220,255,.24); border-top-color: #67d8ff; border-radius: 50%; animation: vendor-scan-spin .8s linear infinite; }
+.vendor-check-spinner { display: none; width: 14px; height: 14px; }
+.inline-refresh-form button[aria-busy="true"] .vendor-check-spinner { display: inline-block; }
+@keyframes vendor-scan-spin { to { transform: rotate(360deg); } }
 .vt-score-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
 .vt-score { display: grid; gap: 4px; padding: 11px; border: 1px solid rgba(109,147,207,.22); border-radius: 9px; background: rgba(9,22,48,.62); }
 .vt-score span { color: #c2d3e9; font-size: .74rem; }
