@@ -2037,6 +2037,16 @@ body.login-page.auth-screen .login-card .form-control:hover {
 
 /* In-page antivirus provider results; counts are provider data, not a probability score. */
 .vt-report-panel { margin-top: 15px; }
+.community-score-card { display: flex; align-items: center; gap: 18px; width: min(100%, 460px); margin: 12px 0 16px; padding: 14px; border-radius: 10px; background: rgba(25,36,60,.94); color: #dce8ff; }
+.community-score-gauge { display: grid; width: 126px; height: 126px; flex: none; place-items: center; border-radius: 50%; background: conic-gradient(from -45deg, #ff5f58 0 105deg, #2b3a5d 105deg 360deg); }
+.community-score-gauge > div { display: grid; width: 104px; height: 104px; align-content: center; justify-items: center; gap: 3px; border-radius: 50%; background: #19243c; }
+.community-score-gauge strong { color: #ff655d; font-size: 2rem; font-weight: 500; line-height: 1; }
+.community-score-gauge span { color: #a9bde4; font-size: .78rem; line-height: 1.25; text-align: center; }
+.community-score-details { display: grid; gap: 7px; }
+.community-score-details > strong { color: #d6e4ff; font-size: .88rem; }
+.community-score-details p { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; font-size: .78rem; }
+.community-score-details p b { margin-left: 4px; color: #fff; }
+.community-score-details small { max-width: 270px; color: #adbed7; font-size: .68rem; line-height: 1.45; }
 .vt-score-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
 .vt-score { display: grid; gap: 4px; padding: 11px; border: 1px solid rgba(109,147,207,.22); border-radius: 9px; background: rgba(9,22,48,.62); }
 .vt-score span { color: #c2d3e9; font-size: .74rem; }
@@ -2065,7 +2075,7 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .vt-category-undetected { border-color: rgba(85,184,255,.34); background: rgba(85,184,255,.13); color: #a9dcff; }
 .vt-consent { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(255,184,77,.26); border-radius: 8px; background: rgba(124,77,31,.1); color: #d9e6f5; font-size: .77rem; line-height: 1.5; }
 .vt-consent input { flex: none; margin-top: 3px; accent-color: #4fb9ff; }
-@media (max-width: 640px) { .vt-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vt-chart-row { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 640px) { .vt-score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vt-chart-row { align-items: flex-start; flex-direction: column; } .community-score-card { gap: 12px; padding: 11px; } .community-score-gauge { width: 104px; height: 104px; } .community-score-gauge > div { width: 86px; height: 86px; } }
 
 /* File analyzer glass panels keep the moving backdrop visible without washing out report text. */
 .dashboard-page .dashboard-content .file-analysis-panel {

@@ -299,6 +299,17 @@ def virustotal_lookup(kind, value, api_key):
     if not isinstance(stats, dict) or not isinstance(raw_results, dict):
         return {**result, "status": "Unavailable"}
 
+    reputation = attributes.get("reputation")
+    community_score = reputation if isinstance(reputation, int) and not isinstance(reputation, bool) else None
+    raw_votes = attributes.get("total_votes")
+    community_votes = {}
+    if isinstance(raw_votes, dict):
+        community_votes = {
+            name: max(0, count)
+            for name in ("harmless", "malicious")
+            if isinstance((count := raw_votes.get(name)), int) and not isinstance(count, bool)
+        }
+
     engines = []
     for key, item in raw_results.items():
         if not isinstance(item, dict):
@@ -328,6 +339,8 @@ def virustotal_lookup(kind, value, api_key):
         "status": "Report found",
         "stats": clean_stats,
         "engines": engines[:120],
+        "community_score": community_score,
+        "community_votes": community_votes,
         "last_analysis_date": attributes.get("last_analysis_date"),
         "meaningful_name": str(attributes.get("meaningful_name") or "")[:160],
     }
@@ -407,7 +420,7 @@ def virustotal_file_analysis_status(analysis_id, api_key):
 
 def virustotal_analysis_lookup(analysis_id, api_key):
     """Read verdict counts from the analysis explicitly submitted by the user."""
-    unavailable = {"source": "CyberShield multi-engine", "status": "Unavailable", "stats": {}, "engines": []}
+    unavailable = {"source": "CyberShield multi-engine", "status": "Unavailable", "stats": {}, "engines": [], "community_score": None, "community_votes": {}}
     if not api_key or not isinstance(analysis_id, str) or not analysis_id or len(analysis_id) > 200:
         return {**unavailable, "status": "Not configured" if not api_key else "Unavailable"}
     try:
@@ -442,7 +455,7 @@ def virustotal_analysis_lookup(analysis_id, api_key):
     order = {"malicious": 0, "suspicious": 1, "harmless": 2, "undetected": 3}
     engines.sort(key=lambda item: (order.get(item["category"], 4), item["name"].casefold()))
     clean_stats = {str(key): max(0, int(count)) for key, count in stats.items() if isinstance(count, int) and not isinstance(count, bool)}
-    return {"source": "CyberShield multi-engine", "status": "Report found", "stats": clean_stats, "engines": engines[:120]}
+    return {"source": "CyberShield multi-engine", "status": "Report found", "stats": clean_stats, "engines": engines[:120], "community_score": None, "community_votes": {}}
 
 
 def apply_url_threat_intel(result, threat_intel):
@@ -2235,6 +2248,13 @@ def create_app():
                     "info" if completed_report.get("status") == "Submitted" else "error",
                 )
             return redirect(url_for("scan_detail", scan_id=scan_id))
+
+        community_report = virustotal_lookup(
+            "urls", scan["target"], current_app.config.get("VIRUSTOTAL_API_KEY", "")
+        )
+        if community_report.get("status") == "Report found":
+            completed_report["community_score"] = community_report.get("community_score")
+            completed_report["community_votes"] = community_report.get("community_votes", {})
 
         result = {
             "risk": scan["risk"],
