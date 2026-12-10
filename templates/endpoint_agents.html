@@ -20,11 +20,12 @@
     <ol class="agent-setup-steps">
       <li>Create a device token below and copy it. Keep it private.</li>
       <li>Download the PowerShell agent. Open PowerShell using <strong>Run as administrator</strong>.</li>
+      <li>For source/destination IPs, ports, and protocol, enable Windows firewall connection auditing with the optional command below. It can create many Security log events.</li>
       <li>Install background monitoring with the command below. When prompted, return here, click <strong>Copy token</strong>, then press Enter in PowerShell. Do not paste the token into chat.</li>
       <li>The agent runs hidden and starts again when this Windows account signs in. You can close PowerShell after installation.</li>
       <li>Use the stop or uninstall command below to stop monitoring. Revoke a device here to block event uploads, then permanently delete it and its saved event history if needed.</li>
     </ol>
-    <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are allowed. If Windows firewall auditing is enabled, network events can include source/destination IPs, ports, protocol, and direction. Usernames and full event messages are not sent.</p>
+    <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are allowed. With firewall connection auditing enabled, network events can include source/destination IPs, ports, protocol, and direction. Usernames and full event messages are not sent.</p>
     <div class="agent-action-row">
       <a class="primary-link" href="{{ url_for('download_windows_agent') }}">Download Windows agent <span aria-hidden="true">↓</span></a>
       <form method="post" class="agent-create-form">
@@ -40,6 +41,9 @@
       <p>Download the agent first. Open PowerShell using <strong>Run as administrator</strong>. Installation stores the token encrypted for this Windows account and registers a hidden task.</p>
       <pre><code>cd "$env:USERPROFILE\Downloads"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code></pre>
+      <p><strong>Optional — include network connection details</strong></p>
+      <p>Run this as administrator before installing the agent. Windows may record many allowed connections when success auditing is enabled.</p>
+      <pre><code>auditpol /set /category:"System" /subcategory:"Filtering Platform Connection" /success:enable /failure:enable</code></pre>
       <p>If PowerShell asks for confirmation, type <code>Y</code> and press Enter. Then run:</p>
       <pre><code>$agentFile = Get-ChildItem "$env:USERPROFILE\Downloads\cybershield-windows-agent*.ps1" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 &amp; $agentFile.FullName -InstallBackground</code></pre>
