@@ -6,12 +6,13 @@
 {% set assessed_count = malicious_count + suspicious_count + harmless_count + undetected_count %}
 {% if assessed_count > 0 %}
   {% set flagged_percent = (malicious_count * 100 / assessed_count)|round(1) %}
-  <section class="vendor-detection-card" aria-label="{{ malicious_count }} of {{ assessed_count }} reporting security vendors flagged this item as malicious">
+  {% set score_state = 'malicious' if malicious_count > 0 else 'suspicious' if suspicious_count > 0 else 'clear' %}
+  <section class="vendor-detection-card vendor-detection-card--{{ score_state }}" aria-label="{{ malicious_count }} of {{ assessed_count }} reporting security vendors flagged this item as malicious">
     <div class="vendor-detection-gauge" style="--detection-percent:{{ flagged_percent }}%">
-      <div><strong>{{ malicious_count }}<span>/ {{ assessed_count }}</span></strong><small>Vendors flagged</small></div>
+      <div>{% if score_state == 'clear' %}<span class="vendor-detection-check" aria-hidden="true">✓</span>{% endif %}<strong>{{ malicious_count }}<span>/ {{ assessed_count }}</span></strong><small>Vendors flagged</small></div>
     </div>
     <div class="vendor-detection-details">
-      <strong>{{ malicious_count }}/{{ assessed_count }} security vendors flagged this item as malicious</strong>
+      <strong>{% if score_state == 'malicious' %}{{ malicious_count }}/{{ assessed_count }} security vendors flagged this item as malicious{% elif score_state == 'suspicious' %}No malicious detections; {{ suspicious_count }} vendor(s) marked it suspicious{% else %}No malicious or suspicious vendor detections{% endif %}</strong>
       <small>Counts use engines that returned a verdict. Unavailable engines are excluded. This is a vendor detection ratio, not a probability or CVSS score.</small>
     </div>
   </section>
