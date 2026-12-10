@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.2.1'
+$AgentVersion = '1.2.2'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -79,6 +79,23 @@ if ($agentToken -notmatch '^[A-Za-z0-9_-]{32,128}$') {
 
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 if ($InstallBackground) {
+    # A previous instance may still hold an older (possibly revoked) token in memory.
+    # The task uses IgnoreNew, so starting it again without stopping that instance
+    # would leave the stale process running after updating the saved token.
+    $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($existingTask -and $existingTask.State -eq 'Running') {
+        Write-Host 'Stopping the previous background agent before replacing its token...' -ForegroundColor Yellow
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        $stopDeadline = (Get-Date).AddSeconds(10)
+        do {
+            Start-Sleep -Milliseconds 250
+            $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        } while ($existingTask -and $existingTask.State -eq 'Running' -and (Get-Date) -lt $stopDeadline)
+        if ($existingTask -and $existingTask.State -eq 'Running') {
+            throw 'The previous background agent did not stop. Stop CyberShieldWindowsAgent in Task Scheduler, then install again.'
+        }
+    }
+
     $secureToken = ConvertTo-SecureString -String $agentToken -AsPlainText -Force
     $encryptedToken = ConvertFrom-SecureString -SecureString $secureToken
     Set-Content -LiteralPath $tokenPath -Value $encryptedToken -Encoding ascii -NoNewline
