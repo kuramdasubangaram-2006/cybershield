@@ -129,7 +129,7 @@ if (Test-Path -LiteralPath $statePath) {
 }
 
 $channels = @(
-    @{ Name = 'Security'; Key = 'Security'; Ids = @(4624, 4625, 1102, 5156, 5157); IdExpression = 'EventID=4624 or EventID=4625 or EventID=1102 or EventID=5156 or EventID=5157' },
+    @{ Name = 'Security'; Key = 'Security'; Ids = @(4624, 4625, 4634, 4647, 4672, 4688, 4720, 4722, 4724, 4725, 4726, 4732, 4740, 4768, 4769, 4771, 1102, 5156, 5157); IdExpression = 'EventID=4624 or EventID=4625 or EventID=4634 or EventID=4647 or EventID=4672 or EventID=4688 or EventID=4720 or EventID=4722 or EventID=4724 or EventID=4725 or EventID=4726 or EventID=4732 or EventID=4740 or EventID=4768 or EventID=4769 or EventID=4771 or EventID=1102 or EventID=5156 or EventID=5157' },
     @{ Name = 'Microsoft-Windows-Windows Defender/Operational'; Key = 'Defender'; Ids = @(1116, 1117); IdExpression = 'EventID=1116 or EventID=1117' }
 )
 $headers = @{ Authorization = "Bearer $agentToken" }
@@ -211,7 +211,7 @@ while ($true) {
                     event_id = [int]$record.Id
                     record_id = [string]$record.RecordId
                     event_time = $record.TimeCreated.ToUniversalTime().ToString('o')
-                    source_ip = if ($record.Id -in @(4624, 4625)) { Get-SourceIp -Record $record } elseif ($networkEvent) { Get-EventField -Record $record -FieldName 'SourceAddress' } else { $null }
+                    source_ip = if ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) { Get-SourceIp -Record $record } elseif ($networkEvent) { Get-EventField -Record $record -FieldName 'SourceAddress' } else { $null }
                     source_port = if ($networkEvent -and $sourcePortValue -match '^\d{1,5}$') { [int]$sourcePortValue } else { $null }
                     destination_ip = if ($networkEvent) { Get-EventField -Record $record -FieldName 'DestAddress' } else { $null }
                     destination_port = if ($networkEvent -and $destinationPortValue -match '^\d{1,5}$') { [int]$destinationPortValue } else { $null }

@@ -66,7 +66,9 @@ def install():
     )
     secure_write(UNIT_PATH, unit, 0o644)
     subprocess.run(["systemctl", "daemon-reload"], check=True)
-    subprocess.run(["systemctl", "enable", "--now", "cybershield-agent.service"], check=True)
+    # Restart even when already active so a replaced token is reloaded from disk.
+    subprocess.run(["systemctl", "enable", "cybershield-agent.service"], check=True)
+    subprocess.run(["systemctl", "restart", "cybershield-agent.service"], check=True)
     print("CyberShield Linux agent installed and started as a system service.")
     print("It sends selected SSH/sudo event types and an IP only when found in the event. No full messages or usernames are uploaded.")
 
@@ -106,6 +108,12 @@ def make_event(record):
         event_id = 1001
     elif any(term in low for term in ("failed password", "authentication failure", "invalid user", "maximum authentication attempts")):
         event_id = 1003 if is_sudo else 1002
+    elif is_sudo and "command=" in low:
+        event_id = 1004
+    elif is_sudo and "session opened" in low:
+        event_id = 1005
+    elif is_sudo and "session closed" in low:
+        event_id = 1006
     else:
         return None
     source_ip = extract_ip(message)

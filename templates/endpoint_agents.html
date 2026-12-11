@@ -29,15 +29,31 @@
       <ol class="agent-setup-steps">
         <li>Create a device token below and copy it. Keep it private.</li>
         <li>Download the PowerShell agent. Open PowerShell using <strong>Run as administrator</strong>.</li>
-        <li>For source/destination IPs, ports, and protocol, enable Windows firewall connection auditing with the optional command below. It can create many Security log events.</li>
+        <li>Enable the audit policies for the event IDs you want to collect using the commands below. Run them as administrator before generating new test events.</li>
         <li>Install background monitoring using the command below. At the prompt, return here, click <strong>Copy token</strong>, then press Enter in PowerShell.</li>
-        <li>Wait 15–30 seconds, refresh this page, and confirm the device says <strong>Online</strong>.</li>
+        <li>Wait 15–30 seconds, refresh this page, and confirm the device says <strong>Online</strong>. Select <strong>Windows agent logs</strong> on the Agent dashboard.</li>
       </ol>
-      <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are accepted. Usernames and full event messages are not sent.</p>
+      <p class="scanner-privacy-note">Accepted Windows event IDs: 4624, 4625, 4634, 4647, 4672, 4688, 4720, 4722, 4724, 4725, 4726, 4732, 4740, 4768, 4769, 4771, 1102, 1116, 1117, 5156, and 5157. Only event metadata is sent; usernames and full event messages are not uploaded.</p>
       <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_windows_agent') }}">Download Windows agent <span aria-hidden="true">↓</span></a></div>
       <div class="agent-command-guide">
-        <h4>PowerShell setup</h4><p>Run as administrator. Windows may record many allowed connections when success auditing is enabled.</p>
+        <h4>PowerShell audit setup</h4><p>Run as administrator. These audit policies make Windows write the matching Security events. Process creation and Kerberos success auditing can produce a high event volume.</p>
+        <pre><code>auditpol /set /subcategory:"Logon" /success:enable /failure:enable
+auditpol /set /subcategory:"Logoff" /success:enable
+auditpol /set /subcategory:"Other Logon/Logoff Events" /success:enable /failure:enable
+auditpol /set /subcategory:"Special Logon" /success:enable
+auditpol /set /subcategory:"Process Creation" /success:enable
+auditpol /set /subcategory:"User Account Management" /success:enable /failure:enable
+auditpol /set /subcategory:"Security Group Management" /success:enable /failure:enable
+auditpol /set /subcategory:"Account Lockout" /failure:enable
+auditpol /set /subcategory:"Kerberos Authentication Service" /success:enable /failure:enable
+auditpol /set /subcategory:"Kerberos Service Ticket Operations" /success:enable /failure:enable
+auditpol /get /category:*</code></pre>
+        <p>Kerberos events 4768, 4769, and 4771 are normally recorded on the domain controller that handles the authentication. A workstation agent only reads that workstation's own Security log. To collect those IDs, run the agent on an authorized domain controller.</p>
+        <p>To include source/destination IPs, ports, and protocol from firewall events, optionally enable Windows Firewall connection auditing; success auditing can create many Security events.</p>
         <pre><code>auditpol /set /category:"System" /subcategory:"Filtering Platform Connection" /success:enable /failure:enable</code></pre>
+        <p><strong>Verify Windows recorded a new failed sign-in (4625)</strong></p>
+        <pre><code>Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625} -MaxEvents 1 | Select-Object TimeCreated, Id, RecordId</code></pre>
+        <p>The collector does not backfill events from before it first starts. Enable the relevant audit policy, run a fresh test event while the agent is online, then refresh the dashboard and choose <strong>Windows agent logs</strong>.</p>
         <p>Then run the installer. When it prompts, click <strong>Copy token</strong> above and press Enter.</p>
         <pre><code>cd "$env:USERPROFILE\Downloads"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
@@ -51,8 +67,9 @@ Start-ScheduledTask -TaskName CyberShieldWindowsAgent</code></pre>
       </div>
     {% elif selected_platform == 'linux' %}
       <div class="panel-heading"><div><h3>Connect a Linux device</h3><p>Collects selected SSH and sudo authentication events from the systemd journal. It sends event type, time, and an IP/port only when the log contains one.</p></div></div>
-      <ol class="agent-setup-steps"><li>Create a device token below and copy it.</li><li>Download the Python agent.</li><li>Run the install command in a terminal. <strong>sudo</strong> is required to read system authentication logs and install the background service.</li><li>Enter the token at the hidden prompt; do not add it to the command or paste it into chat.</li><li>Wait 15–30 seconds and refresh this page to verify Online status.</li></ol>
-      <p class="scanner-privacy-note">Linux event codes: 1001 SSH success, 1002 SSH failure, 1003 sudo authentication failure. Full log messages and usernames are not uploaded. This collector requires systemd and journal access; it does not scan software vulnerabilities.</p>
+      <ol class="agent-setup-steps"><li>Create a device token below and copy it.</li><li>Download the Python agent.</li><li>Run the install command in a terminal. <strong>sudo</strong> is required to read system authentication logs and install the background service.</li><li>Enter the token at the hidden prompt; do not add it to the command or paste it into chat.</li><li>Wait 15–30 seconds and confirm Online status. New events appear automatically on the Agent dashboard.</li></ol>
+      <p class="scanner-privacy-note">Linux event IDs are CyberShield’s native normalized IDs, not Windows Event IDs: 1001 SSH success, 1002 SSH failure, 1003 sudo authentication failure, 1004 sudo command activity, 1005 sudo session opened, and 1006 sudo session closed. Availability depends on the host’s journal messages.</p>
+      <p class="scanner-privacy-note">Only selected event metadata is sent; full log messages and usernames are not uploaded. This collector requires systemd and journal access; it does not scan software vulnerabilities.</p>
       <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_linux_agent') }}">Download Linux agent <span aria-hidden="true">↓</span></a></div>
       <div class="agent-command-guide"><h4>Linux commands</h4><p>After downloading the agent, run the installer below. Paste the token only at its hidden prompt. It creates and starts a system service that continues in the background and starts again on boot.</p><pre><code>cd ~/Downloads
 sudo python3 cybershield-linux-agent.py --install</code></pre><p><strong>Check status and recent agent activity</strong></p><pre><code>sudo systemctl status cybershield-agent --no-pager
@@ -60,8 +77,9 @@ sudo journalctl -u cybershield-agent -n 50 --no-pager</code></pre><p><strong>Sta
 sudo python3 /opt/cybershield/linux_agent.py --uninstall</code></pre></div>
     {% else %}
       <div class="panel-heading"><div><h3>Connect a macOS device</h3><p>Reviews selected SSH and sudo events from macOS Unified Logging. It sends event type, time, and an IP only when the log provides one.</p></div></div>
-      <ol class="agent-setup-steps"><li>Create a device token below and copy it.</li><li>Download the Python agent.</li><li>Run the install command in Terminal. It installs a LaunchAgent for your macOS account.</li><li>Enter the token at the hidden prompt; do not add it to the command or paste it into chat.</li><li>Wait 15–30 seconds and refresh this page to verify Online status.</li></ol>
-      <p class="scanner-privacy-note">macOS event codes: 1001 SSH success, 1002 SSH failure, 1003 sudo authentication failure. Unified Logging may redact or omit IP addresses. Full log messages and usernames are not uploaded. This collector is not a vulnerability scan.</p>
+      <ol class="agent-setup-steps"><li>Create a device token below and copy it.</li><li>Download the Python agent.</li><li>Run the install command in Terminal. It installs a LaunchAgent for your macOS account.</li><li>Enter the token at the hidden prompt; do not add it to the command or paste it into chat.</li><li>Wait 15–30 seconds and confirm Online status. New events appear automatically on the Agent dashboard.</li></ol>
+      <p class="scanner-privacy-note">macOS event IDs are CyberShield’s native normalized IDs, not Windows Event IDs: 1001 SSH success, 1002 SSH failure, 1003 sudo authentication failure, 1004 sudo command activity, 1005 sudo session opened, and 1006 sudo session closed. Availability depends on macOS Unified Log privacy settings and available records.</p>
+      <p class="scanner-privacy-note">Unified Logging may redact or omit IP addresses. Full log messages and usernames are not uploaded. This collector is not a vulnerability scan.</p>
       <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_macos_agent') }}">Download macOS agent <span aria-hidden="true">↓</span></a></div>
       <div class="agent-command-guide"><h4>macOS commands</h4><p>After downloading the agent, run the installer below. Paste the token only at its hidden prompt. It installs and starts a LaunchAgent in the background for your account.</p><pre><code>cd ~/Downloads
 python3 cybershield-macos-agent.py --install</code></pre><p><strong>Check status and recent agent activity</strong></p><pre><code>launchctl print gui/$(id -u)/com.cybershield.agent

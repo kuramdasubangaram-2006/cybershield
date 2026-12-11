@@ -145,6 +145,12 @@ def make_event(record):
         event_id = 1001
     elif any(term in low for term in ("failed password", "authentication failure", "invalid user", "maximum authentication attempts")):
         event_id = 1003 if is_sudo else 1002
+    elif is_sudo and "command=" in low:
+        event_id = 1004
+    elif is_sudo and "session opened" in low:
+        event_id = 1005
+    elif is_sudo and "session closed" in low:
+        event_id = 1006
     else:
         return None
     stamp = parse_timestamp(record.get("timestamp") or record.get("time"))
