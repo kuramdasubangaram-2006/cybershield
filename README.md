@@ -50,7 +50,9 @@ The URL Scanner and File Analyzer can show VirusTotal vendor results when `VIRUS
 
 For an existing hosted CyberShield Supabase database, run `supabase_app_controls.sql` once in the SQL Editor before deploying updates. It creates the private admin activity and scan-limit tables.
 
-For hosted 24-hour retention, run `supabase_retention.sql` in the Supabase SQL Editor. It replaces the named schedule and removes scan history and Windows event records (including event-based alerts) older than 24 hours every five minutes. Local SQLite development performs the same cleanup when requests arrive. Admin audit activity is retained separately.
+For hosted 24-hour retention, run `supabase_retention.sql` in the Supabase SQL Editor. It replaces the named schedule and removes scan history and endpoint event records (including event-based alerts) older than 24 hours every five minutes. Local SQLite development performs the same cleanup when requests arrive. Admin audit activity is retained separately.
+
+Before deploying multi-platform endpoint agents to an existing Supabase database, run `supabase_multiplatform_agents.sql` once in the Supabase SQL Editor. Existing devices default to Windows. The Agents page then provides Windows, Linux (systemd journal), and macOS (Unified Logging) setup options. Linux installation needs `sudo`; macOS installs a per-user LaunchAgent. Platform agents send selected authentication-event metadata only, and source IPs are shown only when present in the operating-system logs.
 
 ## Hosted deployment
 

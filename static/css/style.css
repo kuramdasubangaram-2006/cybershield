@@ -2146,3 +2146,12 @@ body.dashboard-page .dashboard-main::before {
     repeating-linear-gradient(0deg, transparent 0 48px, rgba(123, 168, 210, .025) 49px),
     repeating-linear-gradient(90deg, transparent 0 48px, rgba(123, 168, 210, .025) 49px);
 }
+
+.agent-platform-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0 0 18px; }
+.agent-platform-option { display:flex; flex-direction:column; gap:5px; padding:15px 17px; border:1px solid rgba(117,166,207,.34); border-radius:14px; color:#dcecff; background:rgba(12,30,52,.74); text-decoration:none; transition:border-color .18s ease,background .18s ease,transform .18s ease; }
+.agent-platform-option:hover,.agent-platform-option.active { color:#fff; border-color:#4ec7f2; background:rgba(23,74,105,.68); transform:translateY(-1px); }
+.agent-platform-option>span { color:#67d8ff; font-size:1.2rem; }
+.agent-platform-option small { color:#a9c1da; }
+.dashboard-page .agent-create-form { display:flex; align-items:end; gap:12px; }
+.dashboard-page .agent-create-form .form-control { flex:1; min-width:180px; }
+@media (max-width:700px) { .agent-platform-options { grid-template-columns:1fr; } .dashboard-page .agent-create-form { flex-direction:column; align-items:stretch; } }

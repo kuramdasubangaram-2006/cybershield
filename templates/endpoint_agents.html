@@ -1,10 +1,18 @@
 {% extends "dashboard_base.html" %}
 {% block content %}
   <section class="welcome-row">
-    <div><p class="eyebrow">ENDPOINT MONITORING</p><h2>Windows agents</h2><p>Connect a Windows device to send a small, selected set of security events to your account.</p></div>
-    <a class="primary-link" href="{{ url_for('windows_dashboard') }}">Open Windows dashboard <span aria-hidden="true">→</span></a>
+    <div><p class="eyebrow">ENDPOINT MONITORING</p><h2>Agents</h2><p>Choose an operating system to connect a device and review the events it reports.</p></div>
+    <a class="primary-link" href="{{ url_for('agent_dashboard') }}">Open Agent dashboard <span aria-hidden="true">→</span></a>
     <span class="panel-tag">USER-CONTROLLED</span>
   </section>
+
+  <nav class="agent-platform-options" aria-label="Choose agent platform">
+    {% for key, label, icon in [('windows', 'Windows agent', '▣'), ('linux', 'Linux agent', '⌘'), ('macos', 'macOS agent', '◉')] %}
+      <a class="agent-platform-option {% if selected_platform == key %}active{% endif %}" href="{{ url_for('manage_agents', platform=key) }}" {% if selected_platform == key %}aria-current="page"{% endif %}>
+        <span aria-hidden="true">{{ icon }}</span><strong>{{ label }}</strong><small>{% if key == 'windows' %}PowerShell + Event Log{% elif key == 'linux' %}systemd journal{% else %}Unified Logging{% endif %}</small>
+      </a>
+    {% endfor %}
+  </nav>
 
   {% if new_agent_token %}
     <section class="content-panel agent-token-panel" aria-live="polite">
@@ -16,79 +24,75 @@
   {% endif %}
 
   <section class="content-panel">
-    <div class="panel-heading"><div><h3>Connect a Windows device</h3><p>The agent reads only the listed Windows event IDs. It does not execute commands, collect full event text, or allow remote control.</p></div></div>
-    <ol class="agent-setup-steps">
-      <li>Create a device token below and copy it. Keep it private.</li>
-      <li>Download the PowerShell agent. Open PowerShell using <strong>Run as administrator</strong>.</li>
-      <li>For source/destination IPs, ports, and protocol, enable Windows firewall connection auditing with the optional command below. It can create many Security log events.</li>
-      <li>Install background monitoring with the command below. When prompted, return here, click <strong>Copy token</strong>, then press Enter in PowerShell. Do not paste the token into chat.</li>
-      <li>The installer stops any older agent task before replacing its token, then starts the new agent hidden. You can close PowerShell after it confirms installation.</li>
-      <li>Wait 15–30 seconds, refresh this page, and confirm the device says <strong>Online</strong>. A running Windows task alone does not confirm a successful server check-in.</li>
-      <li>Use the stop or uninstall command below to stop monitoring. Revoke a device here to block event uploads, then permanently delete it and its saved event history if needed.</li>
-    </ol>
-    <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are allowed. With firewall connection auditing enabled, network events can include source/destination IPs, ports, protocol, and direction. Usernames and full event messages are not sent.</p>
-    <div class="agent-action-row">
-      <a class="primary-link" href="{{ url_for('download_windows_agent') }}">Download Windows agent <span aria-hidden="true">↓</span></a>
-      <form method="post" class="agent-create-form">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="action" value="create">
-        <label class="visually-hidden" for="agent-name">Device name</label>
-        <input class="form-control" id="agent-name" name="name" maxlength="80" placeholder="Device name, e.g. My Windows PC" required>
-        <button class="btn sign-in-button" type="submit">Create device token</button>
-      </form>
-    </div>
-    <div class="agent-command-guide">
-      <h4>PowerShell commands</h4>
-      <p>Download the agent first. Open PowerShell using <strong>Run as administrator</strong>. Installation stores the token encrypted for this Windows account and registers a hidden task.</p>
-      <pre><code>cd "$env:USERPROFILE\Downloads"
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code></pre>
-      <p><strong>Optional — include network connection details</strong></p>
-      <p>Run this as administrator before installing the agent. Windows may record many allowed connections when success auditing is enabled.</p>
-      <pre><code>auditpol /set /category:"System" /subcategory:"Filtering Platform Connection" /success:enable /failure:enable</code></pre>
-      <p>If PowerShell asks for confirmation, type <code>Y</code> and press Enter. Then run:</p>
-      <pre><code>$agentFile = Get-ChildItem "$env:USERPROFILE\Downloads\cybershield-windows-agent*.ps1" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    {% if selected_platform == 'windows' %}
+      <div class="panel-heading"><div><h3>Connect a Windows device</h3><p>The agent reads selected Windows Security and Defender event IDs. It does not send usernames or full event messages, execute commands, or allow remote control.</p></div></div>
+      <ol class="agent-setup-steps">
+        <li>Create a device token below and copy it. Keep it private.</li>
+        <li>Download the PowerShell agent. Open PowerShell using <strong>Run as administrator</strong>.</li>
+        <li>For source/destination IPs, ports, and protocol, enable Windows firewall connection auditing with the optional command below. It can create many Security log events.</li>
+        <li>Install background monitoring using the command below. At the prompt, return here, click <strong>Copy token</strong>, then press Enter in PowerShell.</li>
+        <li>Wait 15–30 seconds, refresh this page, and confirm the device says <strong>Online</strong>.</li>
+      </ol>
+      <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are accepted. Usernames and full event messages are not sent.</p>
+      <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_windows_agent') }}">Download Windows agent <span aria-hidden="true">↓</span></a></div>
+      <div class="agent-command-guide">
+        <h4>PowerShell setup</h4><p>Run as administrator. Windows may record many allowed connections when success auditing is enabled.</p>
+        <pre><code>auditpol /set /category:"System" /subcategory:"Filtering Platform Connection" /success:enable /failure:enable</code></pre>
+        <p>Then run the installer. When it prompts, click <strong>Copy token</strong> above and press Enter.</p>
+        <pre><code>cd "$env:USERPROFILE\Downloads"
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+$agentFile = Get-ChildItem "$env:USERPROFILE\Downloads\cybershield-windows-agent*.ps1" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 &amp; $agentFile.FullName -InstallBackground</code></pre>
-      <p>At the token prompt, click <strong>Copy token</strong> above, switch back to PowerShell, and press Enter. The agent installs and starts in the background.</p>
-      <p><strong>Reconnect if the device is not online</strong></p>
-      <p>Run these commands in Administrator PowerShell to restart the background agent with the token saved during installation. Then wait about 20 seconds and refresh this page.</p>
-      <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground
+        <p><strong>Reconnect</strong></p><pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground
 Start-Sleep -Seconds 2
 Start-ScheduledTask -TaskName CyberShieldWindowsAgent</code></pre>
-      <p><strong>Stop:</strong></p>
-      <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground</code></pre>
-      <p><strong>Uninstall and remove the saved token:</strong></p>
-      <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -UninstallBackground</code></pre>
-    </div>
+        <p><strong>Stop / uninstall</strong></p><pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground
+&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -UninstallBackground</code></pre>
+      </div>
+    {% elif selected_platform == 'linux' %}
+      <div class="panel-heading"><div><h3>Connect a Linux device</h3><p>Collects selected SSH and sudo authentication events from the systemd journal. It sends event type, time, and an IP/port only when the log contains one.</p></div></div>
+      <ol class="agent-setup-steps"><li>Create a device token below and copy it.</li><li>Download the Python agent.</li><li>Run the install command in a terminal. <strong>sudo</strong> is required to read system authentication logs and install the background service.</li><li>Enter the token at the hidden prompt; do not add it to the command or paste it into chat.</li><li>Wait 15–30 seconds and refresh this page to verify Online status.</li></ol>
+      <p class="scanner-privacy-note">Linux event codes: 1001 SSH success, 1002 SSH failure, 1003 sudo authentication failure. Full log messages and usernames are not uploaded. This collector requires systemd and journal access; it does not scan software vulnerabilities.</p>
+      <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_linux_agent') }}">Download Linux agent <span aria-hidden="true">↓</span></a></div>
+      <div class="agent-command-guide"><h4>Linux setup</h4><pre><code>cd ~/Downloads
+sudo python3 cybershield-linux-agent.py --install</code></pre><p>Enter the device token when prompted. The installer creates a system service that starts at boot.</p><p><strong>Stop / uninstall</strong></p><pre><code>sudo python3 /opt/cybershield/linux_agent.py --stop
+sudo python3 /opt/cybershield/linux_agent.py --uninstall</code></pre></div>
+    {% else %}
+      <div class="panel-heading"><div><h3>Connect a macOS device</h3><p>Reviews selected SSH and sudo events from macOS Unified Logging. It sends event type, time, and an IP only when the log provides one.</p></div></div>
+      <ol class="agent-setup-steps"><li>Create a device token below and copy it.</li><li>Download the Python agent.</li><li>Run the install command in Terminal. It installs a LaunchAgent for your macOS account.</li><li>Enter the token at the hidden prompt; do not add it to the command or paste it into chat.</li><li>Wait 15–30 seconds and refresh this page to verify Online status.</li></ol>
+      <p class="scanner-privacy-note">macOS event codes: 1001 SSH success, 1002 SSH failure, 1003 sudo authentication failure. Unified Logging may redact or omit IP addresses. Full log messages and usernames are not uploaded. This collector is not a vulnerability scan.</p>
+      <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_macos_agent') }}">Download macOS agent <span aria-hidden="true">↓</span></a></div>
+      <div class="agent-command-guide"><h4>macOS setup</h4><pre><code>cd ~/Downloads
+python3 cybershield-macos-agent.py --install</code></pre><p>Enter the device token when prompted. The installer creates a LaunchAgent for your account.</p><p><strong>Stop / uninstall</strong></p><pre><code>python3 ~/Library/Application\ Support/CyberShield/macos_agent.py --stop
+python3 ~/Library/Application\ Support/CyberShield/macos_agent.py --uninstall</code></pre></div>
+    {% endif %}
+    <form method="post" class="agent-create-form mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="create">
+      <input type="hidden" name="platform" value="{{ selected_platform }}">
+      <label class="visually-hidden" for="agent-name">Device name</label>
+      <input class="form-control" id="agent-name" name="name" maxlength="80" placeholder="Device name, e.g. My {{ selected_platform|capitalize }} device" required>
+      <button class="btn sign-in-button" type="submit">Create device token</button>
+    </form>
   </section>
+
   <section class="content-panel agent-report-panel">
-    <div class="panel-heading"><div><h3>Windows event report</h3><p>Download events received in the last 24 hours. Buffered Windows events may have earlier event timestamps. The report includes event IDs, IP details, alerts, and brief response steps.</p></div><a class="primary-link" href="{{ url_for('download_agent_event_report') }}">Generate PDF report <span aria-hidden="true">↓</span></a></div>
-    <p class="scanner-privacy-note">Windows event logs are not CVE vulnerability findings, so this report does not invent CVSS scores. Use the scanner report import in Log Analysis for CVEs and CVSS details.</p>
+    <div class="panel-heading"><div><h3>Agent event report</h3><p>Download real events received in the last 24 hours, with event IDs, available IP details, and alerts.</p></div><a class="primary-link" href="{{ url_for('download_agent_event_report') }}">Generate PDF report <span aria-hidden="true">↓</span></a></div>
+    <p class="scanner-privacy-note">Endpoint log events are not CVE vulnerability findings, so this report does not invent CVSS scores.</p>
   </section>
 
   <section class="content-panel">
-    <div class="panel-heading"><div><h3>Your devices</h3><p>Only devices connected to your account appear here. Agent version and Windows log read warnings are shown only when the agent reports them; no reported warning is not a full device health check.</p></div></div>
+    <div class="panel-heading"><div><h3>Your devices</h3><p>Devices from all platforms appear here. A running local service does not confirm server check-in; verify the Online status.</p></div></div>
     {% if agents %}
-      <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Connection</th><th>Check-in / last event</th><th>Agent / log read status</th><th>Created</th><th>Access</th></tr></thead><tbody>
-        {% for agent in agents %}
-          <tr>
-            <td>{{ agent.name }}</td>
-            <td>{% if agent.revoked_at %}<span class="risk-pill">Revoked</span>{% elif agent.online %}<span class="agent-status-indicator agent-online">Online</span>{% elif agent.last_seen_at %}<span class="agent-status-indicator">Offline</span>{% else %}<span class="agent-status-indicator">Not connected yet</span>{% endif %}</td>
-            <td><strong>Last check-in:</strong> {{ agent.last_seen_at|ist_datetime if agent.last_seen_at else "Not received" }}<br><strong>Last event:</strong> {{ agent.last_event_at|ist_datetime if agent.last_event_at else "No events received" }}</td>
-            <td><strong>Version:</strong> {{ agent.agent_version or "Not reported by agent yet" }}<br><strong>Windows log read:</strong> {% if agent.warning_channels %}<span class="agent-status-warning">Agent reported warning: {{ agent.warning_channels|replace('Security', 'Security log')|replace('Defender', 'Defender log') }}</span>{% elif agent.agent_version %}No read warnings reported{% else %}Not reported yet{% endif %}</td>
-            <td>{{ agent.created_at|ist_datetime }}</td>
-            <td>{% if not agent.revoked_at %}<form method="post" action="{{ url_for('revoke_agent', agent_id=agent.id) }}" onsubmit="return confirm('Revoke this device token? The agent will stop sending events.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Revoke</button></form>{% else %}<form method="post" action="{{ url_for('delete_agent', agent_id=agent.id) }}" onsubmit="return confirm('Permanently delete this revoked device and all its saved event history? This cannot be undone.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Delete</button></form>{% endif %}</td>
-          </tr>
-        {% endfor %}
+      <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Connection</th><th>Check-in / last event</th><th>Agent / log read status</th><th>Created</th><th>Access</th></tr></thead><tbody>
+        {% for agent in agents %}<tr>
+          <td>{{ agent.name }}</td><td>{{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(agent.platform, 'Unknown') }}</td>
+          <td>{% if agent.revoked_at %}<span class="risk-pill">Revoked</span>{% elif agent.online %}<span class="agent-status-indicator agent-online">Online</span>{% elif agent.last_seen_at %}<span class="agent-status-indicator">Offline</span>{% else %}<span class="agent-status-indicator">Not connected yet</span>{% endif %}</td>
+          <td><strong>Last check-in:</strong> {{ agent.last_seen_at|ist_datetime if agent.last_seen_at else "Not received" }}<br><strong>Last event:</strong> {{ agent.last_event_at|ist_datetime if agent.last_event_at else "No events received" }}</td>
+          <td><strong>Version:</strong> {{ agent.agent_version or "Not reported yet" }}<br>{% if agent.warning_channels %}<span class="agent-status-warning">Read warning: {{ agent.warning_channels }}</span>{% elif agent.agent_version %}No read warnings reported{% else %}Not reported yet{% endif %}</td>
+          <td>{{ agent.created_at|ist_datetime }}</td><td>{% if not agent.revoked_at %}<form method="post" action="{{ url_for('revoke_agent', agent_id=agent.id) }}" onsubmit="return confirm('Revoke this device token? The agent will stop sending events.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Revoke</button></form>{% else %}<form method="post" action="{{ url_for('delete_agent', agent_id=agent.id) }}" onsubmit="return confirm('Permanently delete this revoked device and all its saved event history? This cannot be undone.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Delete</button></form>{% endif %}</td>
+        </tr>{% endfor %}
       </tbody></table></div>
-    {% else %}
-      <div class="empty-state"><span class="empty-icon">⌁</span><strong>No devices connected</strong><p>Create a token and run the Windows agent on your own device to begin receiving real events.</p></div>
-    {% endif %}
+    {% else %}<div class="empty-state"><span class="empty-icon">⌁</span><strong>No devices connected</strong><p>Select a platform, create a token, and install its agent on your own device to receive real events.</p></div>{% endif %}
   </section>
-  <script>
-    document.querySelector('[data-copy-token]')?.addEventListener('click', async () => {
-      const token = document.getElementById('new-agent-token');
-      try { await navigator.clipboard.writeText(token.value); }
-      catch { token.focus(); token.select(); document.execCommand('copy'); }
-    });
-  </script>
+  <script>document.querySelector('[data-copy-token]')?.addEventListener('click', async () => { const token = document.getElementById('new-agent-token'); try { await navigator.clipboard.writeText(token.value); } catch { token.focus(); token.select(); document.execCommand('copy'); } });</script>
 {% endblock %}

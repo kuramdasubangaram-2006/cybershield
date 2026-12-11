@@ -610,6 +610,19 @@ WINDOWS_AGENT_EVENT_RULES = {
     ("microsoft-windows-windows defender/operational", 1117): ("Microsoft Defender action recorded", None, None),
 }
 
+POSIX_AGENT_EVENT_RULES = {
+    "linux": {
+        ("linux/systemd journal", 1001): ("SSH sign-in succeeded", None, None),
+        ("linux/systemd journal", 1002): ("SSH sign-in failed", None, None),
+        ("linux/systemd journal", 1003): ("Sudo authentication failed", None, None),
+    },
+    "macos": {
+        ("macos/unified log", 1001): ("SSH sign-in succeeded", None, None),
+        ("macos/unified log", 1002): ("SSH sign-in failed", None, None),
+        ("macos/unified log", 1003): ("Sudo authentication failed", None, None),
+    },
+}
+
 
 def _parse_agent_time(value):
     if not isinstance(value, str) or len(value) > 48:
@@ -653,6 +666,7 @@ def _agent_spl_filter(query, is_admin, record_id_expression):
         "record_id": record_id_expression,
         "device": "agents.name",
         "host": "agents.name",
+        "platform": "agents.platform",
         "severity": "COALESCE(events.alert_level, 'Info')",
         "source_ip": "events.source_ip",
         "src_ip": "events.source_ip",
@@ -668,7 +682,7 @@ def _agent_spl_filter(query, is_admin, record_id_expression):
         "details": "COALESCE(events.alert_text, '')",
     }
     searchable = [
-        "events.event_name", "events.channel", "events.source_ref", "agents.name",
+        "events.event_name", "events.channel", "events.source_ref", "agents.name", "agents.platform",
         "COALESCE(events.alert_text, '')", "COALESCE(events.source_ip, '')",
         "COALESCE(events.destination_ip, '')", "COALESCE(events.network_protocol, '')",
         "COALESCE(events.network_direction, '')", "CAST(events.event_id AS TEXT)",
@@ -763,6 +777,7 @@ def _agent_spl_query(query, is_admin, record_id_expression):
     pipeline_modifiers = []
     display_aliases = {
         "device": "device", "host": "device",
+        "platform": "platform",
         "account": "account_email", "user": "account_email",
         "event_id": "event_id", "source": "log_source", "channel": "log_source", "log_source": "log_source",
         "record_id": "record_id", "event": "event_name", "event_name": "event_name",
@@ -777,7 +792,7 @@ def _agent_spl_query(query, is_admin, record_id_expression):
     sort_fields = {
         "event_time": "events.event_time", "_time": "events.event_time",
         "event_id": "events.event_id", "severity": "COALESCE(events.alert_level, 'Info')",
-        "device": "agents.name", "host": "agents.name",
+        "device": "agents.name", "host": "agents.name", "platform": "agents.platform",
     }
     stats_fields = {
         "event_id": ("event_id", "CAST(events.event_id AS TEXT)"),
@@ -791,6 +806,7 @@ def _agent_spl_query(query, is_admin, record_id_expression):
         "event_name": ("event_name", "events.event_name"),
         "device": ("device", "agents.name"),
         "host": ("device", "agents.name"),
+        "platform": ("platform", "agents.platform"),
         "protocol": ("protocol", "events.network_protocol"),
         "direction": ("direction", "events.network_direction"),
         "record_id": ("record_id", record_id_expression),
@@ -1358,7 +1374,10 @@ def create_app():
             if action != "create":
                 abort(400)
             name = request.form.get("name", "").strip()
-            if not name or len(name) > 80:
+            platform = request.form.get("platform", "windows").strip().lower()
+            if platform not in ("windows", "linux", "macos"):
+                flash("Select Windows, Linux, or macOS.", "error")
+            elif not name or len(name) > 80:
                 flash("Enter a device name up to 80 characters long.", "error")
             else:
                 active_count = db.execute(
@@ -1366,34 +1385,43 @@ def create_app():
                     (user["id"],),
                 ).fetchone()["count"]
                 if active_count >= 10:
-                    flash("Maximum 10 active Windows agents per account. Revoke one before adding another.", "error")
+                    flash("Maximum 10 active agents per account. Revoke one before adding another.", "error")
                 else:
                     new_agent_token = secrets.token_urlsafe(32)
                     token_hash = hashlib.sha256(new_agent_token.encode("utf-8")).hexdigest()
                     db.execute(
-                        "INSERT INTO endpoint_agents (user_id, name, token_hash) VALUES (?, ?, ?)",
-                        (user["id"], name, token_hash),
+                        "INSERT INTO endpoint_agents (user_id, name, platform, token_hash) VALUES (?, ?, ?, ?)",
+                        (user["id"], name, platform, token_hash),
                     )
                     db.commit()
         agents = db.execute(
-            "SELECT agents.id, agents.name, agents.created_at, agents.last_seen_at, agents.agent_version, "
+            "SELECT agents.id, agents.name, agents.platform, agents.created_at, agents.last_seen_at, agents.agent_version, "
             "agents.warning_channels, agents.revoked_at, "
             "(SELECT MAX(events.event_time) FROM endpoint_events AS events WHERE events.agent_id = agents.id) AS last_event_at "
             "FROM endpoint_agents AS agents WHERE agents.user_id = ? ORDER BY agents.id DESC",
             (user["id"],),
         ).fetchall()
         agents = [dict(agent) | {"online": _agent_is_online(agent["last_seen_at"])} for agent in agents]
+        selected_platform = request.form.get("platform", "windows") if request.method == "POST" else request.args.get("platform", "windows")
+        if selected_platform not in ("windows", "linux", "macos"):
+            selected_platform = "windows"
         return render_template(
             "endpoint_agents.html",
-            page_title="Windows Agents",
+            page_title="Agents",
             agents=agents,
             new_agent_token=new_agent_token,
+            selected_platform=selected_platform,
         )
 
     @app.get("/account/windows-dashboard")
     @login_required
-    def windows_dashboard():
-        return render_template("windows_dashboard.html", page_title="Windows dashboard")
+    def legacy_windows_dashboard():
+        return redirect(url_for("agent_dashboard"), code=301)
+
+    @app.get("/account/agent-dashboard")
+    @login_required
+    def agent_dashboard():
+        return render_template("windows_dashboard.html", page_title="Agent dashboard")
 
     @app.post("/account/agents/<int:agent_id>/revoke")
     @login_required
@@ -1408,7 +1436,7 @@ def create_app():
             (agent_id, user["id"]),
         )
         db.commit()
-        flash("Agent access revoked. Remove the agent from that Windows device too.", "success")
+        flash("Agent access revoked. Stop or remove the agent on that device too.", "success")
         return redirect(url_for("manage_agents"))
 
     @app.post("/account/agents/<int:agent_id>/delete")
@@ -1435,6 +1463,18 @@ def create_app():
         agent_path = Path(app.root_path) / "agent" / "windows_agent.ps1"
         return send_file(agent_path, as_attachment=True, download_name="cybershield-windows-agent.ps1", mimetype="text/plain")
 
+    @app.get("/account/agents/linux-agent.py")
+    @login_required
+    def download_linux_agent():
+        agent_path = Path(app.root_path) / "agent" / "linux_agent.py"
+        return send_file(agent_path, as_attachment=True, download_name="cybershield-linux-agent.py", mimetype="text/x-python")
+
+    @app.get("/account/agents/macos-agent.py")
+    @login_required
+    def download_macos_agent():
+        agent_path = Path(app.root_path) / "agent" / "macos_agent.py"
+        return send_file(agent_path, as_attachment=True, download_name="cybershield-macos-agent.py", mimetype="text/x-python")
+
     @app.get("/account/agents/report.pdf")
     @login_required
     def download_agent_event_report():
@@ -1456,7 +1496,7 @@ def create_app():
             "SELECT events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, "
             "events.source_ip, events.source_port, events.destination_ip, events.destination_port, "
             "events.network_protocol, events.network_direction, events.alert_level, events.alert_text, "
-            "agents.name AS agent_name, users.email AS account_email "
+            "agents.name AS agent_name, agents.platform AS agent_platform, users.email AS account_email "
             "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
             "JOIN users ON users.id = agents.user_id WHERE " + where +
             " ORDER BY events.created_at DESC, events.id DESC LIMIT 501",
@@ -1481,6 +1521,7 @@ def create_app():
                 "alert_level": row["alert_level"],
                 "alert_text": row["alert_text"],
                 "agent_name": row["agent_name"],
+                "platform": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(row["agent_platform"], "Unknown"),
             }
             if user["role"] == "admin":
                 item["account_email"] = row["account_email"]
@@ -1490,7 +1531,7 @@ def create_app():
             report_events, generated_at, "Previous 24 hours", total_count,
             admin_view=user["role"] == "admin",
         )
-        filename = f"cybershield-windows-events-{datetime.now(INDIA_TIMEZONE):%Y%m%d-%H%M%S}.pdf"
+        filename = f"cybershield-agent-events-{datetime.now(INDIA_TIMEZONE):%Y%m%d-%H%M%S}.pdf"
         return send_file(report, mimetype="application/pdf", as_attachment=True, download_name=filename)
 
     @app.get("/api/agent/dashboard")
@@ -1541,7 +1582,7 @@ def create_app():
                 rows = db.execute(
                     "SELECT events.id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
                     "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction, "
-                    "events.alert_level, events.alert_text, agents.name AS agent_name, users.email AS account_email "
+                    "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform, users.email AS account_email "
                     "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
                     "JOIN users ON users.id = agents.user_id WHERE agents.revoked_at IS NULL "
                     + range_clause + filter_clause + sort_clause,
@@ -1579,7 +1620,7 @@ def create_app():
                 rows = db.execute(
                     "SELECT events.id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
                     "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction, "
-                    "events.alert_level, events.alert_text, agents.name AS agent_name "
+                    "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform "
                     "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
                     "WHERE agents.user_id = ? AND agents.revoked_at IS NULL "
                     + range_clause + filter_clause + sort_clause,
@@ -1620,6 +1661,7 @@ def create_app():
                 "alert_level": row["alert_level"] or "Info",
                 "alert_text": row["alert_text"] or row["event_name"],
                 "agent_name": row["agent_name"],
+                "platform": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(row["agent_platform"], "Unknown"),
             }
             if user["role"] == "admin":
                 item["account_email"] = row["account_email"]
@@ -1683,7 +1725,7 @@ def create_app():
         db = get_db()
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         agent = db.execute(
-            "SELECT id, last_seen_at FROM endpoint_agents WHERE token_hash = ? AND revoked_at IS NULL",
+            "SELECT id, last_seen_at, platform FROM endpoint_agents WHERE token_hash = ? AND revoked_at IS NULL",
             (token_hash,),
         ).fetchone()
         if agent is None:
@@ -1696,8 +1738,14 @@ def create_app():
         if not isinstance(agent_version, str) or (agent_version and not re.fullmatch(r"[0-9A-Za-z._+-]{1,32}", agent_version)):
             return jsonify({"error": "Agent version is invalid."}), 400
         warning_channels = payload.get("warning_channels", []) if isinstance(payload, dict) else []
+        platform = agent.get("platform", "windows") if hasattr(agent, "get") else agent["platform"]
+        warning_allowlist = {
+            "windows": {"Security", "Defender"},
+            "linux": {"systemd-journal", "auth-log"},
+            "macos": {"unified-log"},
+        }.get(platform, set())
         if (not isinstance(warning_channels, list) or len(warning_channels) > 2
-                or any(value not in ("Security", "Defender") for value in warning_channels)):
+                or any(value not in warning_allowlist for value in warning_channels)):
             return jsonify({"error": "Agent warning channel list is invalid."}), 400
         warning_channels = sorted(set(warning_channels))
 
@@ -1710,14 +1758,29 @@ def create_app():
             record_id = item.get("record_id")
             if not isinstance(channel, str) or isinstance(event_id, bool) or not isinstance(event_id, int):
                 return jsonify({"error": "Event channel or ID is invalid."}), 400
-            canonical_channel = {
+            channel_key = channel.strip().casefold()
+            windows_channels = {
                 "security": "Security",
                 "microsoft-windows-windows defender/operational": "Microsoft-Windows-Windows Defender/Operational",
-            }.get(channel.strip().casefold())
-            rule = WINDOWS_AGENT_EVENT_RULES.get((channel.strip().casefold(), event_id))
+            }
+            posix_channels = {
+                "linux": {"linux/systemd journal": "Linux/systemd journal"},
+                "macos": {"macos/unified log": "macOS/Unified Log"},
+            }
+            if platform == "windows":
+                canonical_channel = windows_channels.get(channel_key)
+                rule = WINDOWS_AGENT_EVENT_RULES.get((channel_key, event_id))
+            else:
+                canonical_channel = posix_channels.get(platform, {}).get(channel_key)
+                rule = POSIX_AGENT_EVENT_RULES.get(platform, {}).get((channel_key, event_id))
             if not canonical_channel or rule is None:
-                return jsonify({"error": "This Windows event is not in the accepted event list."}), 400
-            if isinstance(record_id, bool) or not str(record_id).isdigit() or len(str(record_id)) > 20:
+                return jsonify({"error": "This event is not in the accepted list for this device platform."}), 400
+            record_id_valid = (
+                str(record_id).isdigit() and len(str(record_id)) <= 20
+                if platform == "windows"
+                else isinstance(record_id, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", record_id)
+            )
+            if isinstance(record_id, bool) or not record_id_valid:
                 return jsonify({"error": "Event record ID is invalid."}), 400
             try:
                 event_time = _parse_agent_time(item.get("event_time"))
@@ -1798,48 +1861,50 @@ def create_app():
             if inserted is None:
                 continue
             accepted += 1
-            if event["event_id"] == 4625 and event["source_ip"]:
+            failed_login_id = 4625 if platform == "windows" else 1002
+            successful_login_id = 4624 if platform == "windows" else 1001
+            if event["event_id"] == failed_login_id and event["source_ip"]:
                 if current_app.config.get("DATABASE_URL"):
                     failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
+                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
                         "AND source_ip = ? AND event_time >= ?::timestamptz - INTERVAL '5 minutes' "
                         "AND event_time <= ?::timestamptz",
-                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
+                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 else:
                     failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
+                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
                         "AND source_ip = ? AND datetime(event_time) >= datetime(?, '-5 minutes') "
                         "AND datetime(event_time) <= datetime(?)",
-                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
+                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 if failures == 5:
                     event["alert_level"] = "High"
-                    event["alert_text"] = "Five failed Windows sign-ins from the same IP within five minutes. Verify whether they were expected."
+                    event["alert_text"] = f"Five failed {platform} sign-ins from the same IP within five minutes. Verify whether they were expected."
                     db.execute(
                         "UPDATE endpoint_events SET alert_level = ?, alert_text = ? WHERE id = ?",
                         (event["alert_level"], event["alert_text"], inserted["id"]),
                     )
-            elif event["event_id"] == 4624 and event["source_ip"]:
+            elif event["event_id"] == successful_login_id and event["source_ip"]:
                 if current_app.config.get("DATABASE_URL"):
                     failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
+                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
                         "AND source_ip = ? AND event_time >= ?::timestamptz - INTERVAL '10 minutes' "
                         "AND event_time < ?::timestamptz",
-                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
+                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 else:
                     failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = 4625 "
+                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
                         "AND source_ip = ? AND datetime(event_time) >= datetime(?, '-10 minutes') "
                         "AND datetime(event_time) < datetime(?)",
-                        (agent["id"], event["source_ip"], event["event_time"], event["event_time"]),
+                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
                     ).fetchone()["count"]
                 if failures >= 5:
                     event["alert_level"] = "High"
                     event["alert_text"] = (
-                        "A Windows sign-in succeeded after at least five failed sign-ins from the same source IP "
-                        "within ten minutes. Verify the activity in Windows Event Viewer; this correlation alone "
+                        f"A {platform} sign-in succeeded after at least five failed sign-ins from the same source IP "
+                        "within ten minutes. Verify the activity in the device's original logs; this correlation alone "
                         "does not confirm compromise."
                     )
                     db.execute(

@@ -107,6 +107,7 @@ def init_db(app):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT 'windows',
                 token_hash TEXT NOT NULL UNIQUE,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_seen_at TEXT,
@@ -154,7 +155,7 @@ def init_db(app):
             if column not in endpoint_event_columns:
                 get_db().execute(f"ALTER TABLE endpoint_events ADD COLUMN {column} {sql_type}")
         endpoint_agent_columns = {row["name"] for row in get_db().execute("PRAGMA table_info(endpoint_agents)").fetchall()}
-        for column, sql_type in (("agent_version", "TEXT"), ("warning_channels", "TEXT NOT NULL DEFAULT ''")):
+        for column, sql_type in (("platform", "TEXT NOT NULL DEFAULT 'windows'"), ("agent_version", "TEXT"), ("warning_channels", "TEXT NOT NULL DEFAULT ''")):
             if column not in endpoint_agent_columns:
                 get_db().execute(f"ALTER TABLE endpoint_agents ADD COLUMN {column} {sql_type}")
         get_db().commit()

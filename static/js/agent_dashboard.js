@@ -71,13 +71,14 @@ document.addEventListener("DOMContentLoaded", () => {
       element.hidden = selectedFields ? !selectedFields.has(element.dataset.field) : false;
     });
     if (!events.length) {
-      showMessage(activeFilter ? "No events match this query. Try changing the filter." : "No events received yet. Connect a Windows agent to show real device activity here.");
+      showMessage(activeFilter ? "No events match this query. Try changing the filter." : "No events received yet. Connect an endpoint agent to show real device activity here.");
       return;
     }
     const rows = events.map((event) => {
       const row = document.createElement("tr");
       cell(row, event.agent_name, null, "device");
       if (Object.hasOwn(event, "account_email")) cell(row, event.account_email, null, "account_email");
+      cell(row, event.platform || "Unknown", null, "platform");
       cell(row, event.event_id, null, "event_id");
       cell(row, event.log_source, null, "log_source");
       cell(row, event.record_id, null, "record_id");
@@ -103,7 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const detailText = document.createElement("p");
       detailText.textContent = alertLevel === "Info" && !event.alert_text
         ? "No alert rule matched; displayed as Info. This is not a safety verdict."
-        : (event.alert_text || "Review this event in Windows Event Viewer.");
+        : (event.alert_text || "Review this event in the source operating system logs.");
       details.append(summary, detailText);
       detailsCell.append(details);
       return row;
@@ -198,7 +199,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (Array.isArray(data.stats)) renderStats(data.stats, data.stats_field);
       else renderEvents(Array.isArray(data.events) ? data.events : [], data.display_fields);
       status.textContent = data.connected === 0
-        ? "No Windows agent is connected. Create a token and start the agent on your Windows PC."
+        ? "No endpoint agent is connected. Choose a platform in Agents and install its device agent."
         : `${data.online} device(s) online; ${Array.isArray(data.stats) ? data.stats.length + " grouped result(s)" : data.events.length + " matching event(s)"} in ${rangeLabels[data.time_range] || "selected time range"}; refreshed just now.`;
       status.classList.toggle("agent-feed-online", data.online > 0);
       status.classList.toggle("agent-feed-warning", data.connected > data.online);

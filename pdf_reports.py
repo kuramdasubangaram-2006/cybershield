@@ -547,7 +547,7 @@ def build_scan_pdf(scan, details, risk_label, formatted_time):
 
 
 def build_agent_events_pdf(events, generated_at, period_label, total_count, admin_view=False):
-    """Build a concise Windows event summary and compact event table."""
+    """Build a concise endpoint agent event summary and compact event table."""
     from io import BytesIO
 
     output = BytesIO()
@@ -556,7 +556,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
     doc = SimpleDocTemplate(
         output, pagesize=landscape(A4), rightMargin=page_margin, leftMargin=page_margin,
         topMargin=12 * mm, bottomMargin=15 * mm,
-        title="CyberShield Windows Event Report", author="CyberShield",
+        title="CyberShield Agent Event Report", author="CyberShield",
     )
     base = getSampleStyleSheet()
     title_style = ParagraphStyle(
@@ -589,9 +589,9 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         for label in ("Critical", "High", "Medium", "Low", "Info")
     ) or "No rule-based alerts"
     story = [
-        Paragraph("CyberShield Windows Agent Report", title_style),
+        Paragraph("CyberShield Agent Report", title_style),
         paragraph(f"{period_label} · {generated_at} · {len(events)} events included / {total_count} available · {devices} devices · {alert_count} rule-based alerts", small_style),
-        paragraph("The 24-hour window is based on receipt time. Buffered events may show earlier Windows event timestamps.", small_style),
+        paragraph("The report window is based on receipt time. Buffered events may have earlier source timestamps.", small_style),
         Spacer(1, 2 * mm),
     ]
     overview_rows = [
@@ -621,9 +621,9 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         alert_groups = Counter(
             (
                 str(event.get("event_id", "Not provided")),
-                str(event.get("event_name", "Windows event")),
+                str(event.get("event_name", "Endpoint event")),
                 str(event.get("alert_level") or "Alert"),
-                str(event.get("alert_text") or "Review this event on the Windows device."),
+                str(event.get("alert_text") or "Review this event in the source operating system logs."),
             )
             for event in alert_events
         )
@@ -655,11 +655,13 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
             1116: "Review Defender Protection History and confirm the recorded action.",
             4625: "Check repeated attempts from the source IP and verify affected accounts.",
             4624: "Confirm the successful sign-in after repeated failures was expected.",
+            1002: "Review repeated SSH failures and the source IP in the operating system authentication logs.",
+            1003: "Review the sudo authentication failure in the device's local security logs.",
         }
         action_lines = []
         for event_id in sorted({event.get("event_id") for event in alert_events if event.get("event_id") in actions_by_id}):
             action_lines.append(f"Event ID {event_id}: {actions_by_id[event_id]}")
-        story.append(paragraph(" · ".join(action_lines) if action_lines else "Review each alert against the device's original Windows event record."))
+        story.append(paragraph(" · ".join(action_lines) if action_lines else "Review each alert against the device's original event record."))
     else:
         story.extend([
             Paragraph("Alerts", heading_style),
@@ -667,7 +669,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         ])
 
     story.append(Paragraph("Event log", heading_style))
-    headers = ["Time (IST)", "Device", "Event ID", "Event", "Alert level", "Source IP:port", "Destination IP:port", "Protocol / direction", "Record ID"]
+    headers = ["Time (IST)", "Device", "Platform", "Event ID", "Event", "Alert level", "Source IP:port", "Destination IP:port", "Protocol / direction", "Record ID"]
     if admin_view:
         headers.insert(2, "Account")
     event_rows = [[paragraph(header, small_style) for header in headers]]
@@ -678,8 +680,9 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         row = [
             paragraph(event.get("event_time_ist", "Not provided"), table_style),
             paragraph(event.get("agent_name", "Not provided"), table_style),
+            paragraph(event.get("platform", "Unknown"), table_style),
             paragraph(str(event.get("event_id", "Not provided")), table_style),
-            paragraph(event.get("event_name", "Windows event"), table_style),
+            paragraph(event.get("event_name", "Endpoint event"), table_style),
             paragraph(event.get("alert_level") or "None", table_style),
             paragraph(source, table_style), paragraph(destination, table_style),
             paragraph(network, table_style), paragraph(event.get("record_id", "Not provided"), table_style),
@@ -687,7 +690,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         if admin_view:
             row.insert(2, paragraph(event.get("account_email", "Not shown"), table_style))
         event_rows.append(row)
-    widths = [25 * mm, 24 * mm, 12 * mm, 39 * mm, 16 * mm, 34 * mm, 34 * mm, 31 * mm, 19 * mm]
+    widths = [23 * mm, 21 * mm, 15 * mm, 10 * mm, 32 * mm, 14 * mm, 30 * mm, 30 * mm, 28 * mm, 16 * mm]
     if admin_view:
         widths.insert(2, 28 * mm)
     event_table = Table(event_rows, colWidths=widths, repeatRows=1, hAlign="LEFT")
@@ -710,7 +713,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         canvas.saveState()
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(colors.HexColor("#627786"))
-        canvas.drawString(page_margin, 9 * mm, "Windows event telemetry; no CVE/CVSS scores inferred from log events.")
+        canvas.drawString(page_margin, 9 * mm, "Endpoint event telemetry; no CVE/CVSS scores inferred from log events.")
         canvas.drawRightString(page_width - page_margin, 9 * mm, f"Page {document.page}")
         canvas.restoreState()
 

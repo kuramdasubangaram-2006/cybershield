@@ -1,6 +1,6 @@
 <section class="content-panel endpoint-monitor-panel" data-agent-dashboard data-api-url="{{ url_for('agent_dashboard_data') }}">
   <div class="panel-heading">
-    <div><h3>Live Windows threat monitoring</h3><p>Events reported by connected Windows agents. Updates every 15 seconds; no sample events are shown.</p></div>
+    <div><h3>Live agent monitoring</h3><p>Real events reported by connected Windows, Linux, and macOS agents. Updates every 15 seconds; no sample events are shown.</p></div>
     <div class="agent-report-actions"><a class="primary-link" href="{{ url_for('download_agent_event_report') }}">Download 7-day PDF</a><a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a></div>
   </div>
   <div class="agent-live-stats">
@@ -17,8 +17,8 @@
   <div class="agent-live-status" data-agent-status role="status">Connecting to agent event feed…</div>
   <div class="agent-chart-grid" data-agent-charts>
     <section class="agent-chart-card"><h4>Event severity</h4><p>Based on the matching events shown below.</p><div class="agent-donut-row"><div class="agent-donut" data-severity-donut role="img" aria-label="Event severity distribution"><span data-severity-total>0</span></div><ul class="agent-chart-legend" data-severity-legend></ul></div></section>
-    <section class="agent-chart-card"><h4>Event volume</h4><p>Events over the selected time range.</p><div class="agent-volume-chart" data-volume-chart role="img" aria-label="Windows event volume chart"></div></section>
-    <section class="agent-chart-card agent-cvss-card"><h4>CVSS findings</h4><p>CVSS is a vulnerability score. Windows login and firewall events do not provide CVEs or CVSS scores.</p><div class="agent-cvss-bands" role="img" aria-label="No CVE or CVSS findings are included in the Windows event feed"><div><span>Critical</span><i></i><strong>0</strong></div><div><span>High</span><i></i><strong>0</strong></div><div><span>Medium</span><i></i><strong>0</strong></div><div><span>Low</span><i></i><strong>0</strong></div><div><span>Info</span><i></i><strong>0</strong></div></div><small class="agent-chart-note">No CVE-linked vulnerability findings are collected by this agent. These zeroes are not a device vulnerability scan.</small><a href="{{ url_for('analyze_log_text') }}">Open Log Analysis for scanner CVE/CVSS reports →</a></section>
+    <section class="agent-chart-card"><h4>Event volume</h4><p>Events over the selected time range.</p><div class="agent-volume-chart" data-volume-chart role="img" aria-label="Endpoint agent event volume chart"></div></section>
+    <section class="agent-chart-card agent-cvss-card"><h4>CVSS findings</h4><p>CVSS is a vulnerability score. Endpoint login and firewall events do not provide CVEs or CVSS scores.</p><div class="agent-cvss-bands" role="img" aria-label="No CVE or CVSS findings are included in the endpoint event feed"><div><span>Critical</span><i></i><strong>0</strong></div><div><span>High</span><i></i><strong>0</strong></div><div><span>Medium</span><i></i><strong>0</strong></div><div><span>Low</span><i></i><strong>0</strong></div><div><span>Info</span><i></i><strong>0</strong></div></div><small class="agent-chart-note">No CVE-linked vulnerability findings are collected by this agent. These zeroes are not a device vulnerability scan.</small><a href="{{ url_for('analyze_log_text') }}">Open Log Analysis for scanner CVE/CVSS reports →</a></section>
   </div>
   <form class="agent-filter-form" data-agent-filter-form>
     <label for="agent-spl-filter">SPL-style log filter</label>
@@ -30,10 +30,10 @@
     <table class="data-table"><thead><tr><th data-agent-stats-heading>Group</th><th>Count</th></tr></thead><tbody data-agent-stats></tbody></table>
   </div>
   <div class="table-responsive" data-agent-events-wrap>
-    <table class="data-table"><thead><tr><th data-field="device">Device</th>{% if current_user.role == 'admin' %}<th data-field="account_email">Account</th>{% endif %}<th data-field="event_id">Event ID</th><th data-field="log_source">Log source</th><th data-field="record_id">Record ID</th><th data-field="event_name">Event</th><th data-field="source_ip">Source IP</th><th data-field="source_port">Source port</th><th data-field="destination_ip">Destination IP</th><th data-field="destination_port">Destination port</th><th data-field="network_direction">Direction</th><th data-field="network_protocol">Protocol</th><th data-field="alert_level">Severity</th><th data-field="event_time">Event time</th><th data-field="details">Details</th></tr></thead>
-      <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}15{% else %}14{% endif %}">Loading event feed…</td></tr></tbody>
+    <table class="data-table"><thead><tr><th data-field="device">Device</th>{% if current_user.role == 'admin' %}<th data-field="account_email">Account</th>{% endif %}<th data-field="platform">Platform</th><th data-field="event_id">Event ID</th><th data-field="log_source">Log source</th><th data-field="record_id">Record ID</th><th data-field="event_name">Event</th><th data-field="source_ip">Source IP</th><th data-field="source_port">Source port</th><th data-field="destination_ip">Destination IP</th><th data-field="destination_port">Destination port</th><th data-field="network_direction">Direction</th><th data-field="network_protocol">Protocol</th><th data-field="alert_level">Severity</th><th data-field="event_time">Event time</th><th data-field="details">Details</th></tr></thead>
+      <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}16{% else %}15{% endif %}">Loading event feed…</td></tr></tbody>
     </table>
   </div>
   <p class="scanner-privacy-note">These are events reported by the paired agent and matched against CyberShield’s limited local rules. This is not a full antivirus or network-wide verdict.</p>
 </section>
-<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='windows-agent-mvp-3') }}" defer></script>
+<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='multiplatform-agent-dashboard-1') }}" defer></script>
