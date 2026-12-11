@@ -1,5 +1,5 @@
 # CyberShield Windows event agent (foreground and background modes).
-# Collects only a fixed set of Windows Security and Defender event IDs.
+# Collects a curated set of Windows Security, Firewall, and Defender event IDs.
 # It never sends usernames or complete event messages and accepts no remote commands.
 
 [CmdletBinding()]
@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.2.2'
+$AgentVersion = '1.2.3'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -128,9 +128,20 @@ if (Test-Path -LiteralPath $statePath) {
     catch { Write-Warning 'Saved event cursor could not be read; it will be initialized again.' }
 }
 
+$securityEventIds = @(
+    1102, 4624, 4625, 4634, 4647, 4648, 4672, 4688, 4689,
+    4697, 4698, 4699, 4700, 4701, 4702, 4719,
+    4720, 4722, 4723, 4724, 4725, 4726, 4727, 4728,
+    4732, 4733, 4735, 4737, 4739, 4740, 4742, 4754, 4755, 4756,
+    4767, 4768, 4769, 4771, 4776, 4799, 4825,
+    4657, 4663,
+    4946, 4947, 4948, 4956, 5024, 5025, 5033, 5034,
+    5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159
+)
+$firewallEventIds = @(4946, 4947, 4948, 4956, 5024, 5025, 5033, 5034, 5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159)
 $channels = @(
-    @{ Name = 'Security'; Key = 'Security'; Ids = @(4624, 4625, 4634, 4647, 4672, 4688, 4720, 4722, 4724, 4725, 4726, 4732, 4740, 4768, 4769, 4771, 1102, 5156, 5157); IdExpression = 'EventID=4624 or EventID=4625 or EventID=4634 or EventID=4647 or EventID=4672 or EventID=4688 or EventID=4720 or EventID=4722 or EventID=4724 or EventID=4725 or EventID=4726 or EventID=4732 or EventID=4740 or EventID=4768 or EventID=4769 or EventID=4771 or EventID=1102 or EventID=5156 or EventID=5157' },
-    @{ Name = 'Microsoft-Windows-Windows Defender/Operational'; Key = 'Defender'; Ids = @(1116, 1117); IdExpression = 'EventID=1116 or EventID=1117' }
+    @{ Name = 'Security'; Key = 'Security'; Ids = $securityEventIds },
+    @{ Name = 'Microsoft-Windows-Windows Defender/Operational'; Key = 'Defender'; Ids = @(1116, 1117) }
 )
 $headers = @{ Authorization = "Bearer $agentToken" }
 
@@ -193,10 +204,16 @@ while ($true) {
         $cursor = [long]$state.Cursors[$channel.Key]
         $nextCursors[$channel.Key] = $cursor
         try {
-            $xpath = "*[System[($($channel.IdExpression)) and (EventRecordID > $cursor)]]"
-            $records = @(Get-WinEvent -LogName $channel.Name -FilterXPath $xpath -MaxEvents 100 -ErrorAction Stop | Sort-Object RecordId)
+            # One simple XPath Select per ID avoids Windows' per-expression XPath
+            # complexity limit. -Oldest makes capped batches advance the cursor
+            # through the backlog without skipping older matching events.
+            $selects = ($channel.Ids | ForEach-Object {
+                '<Select Path="{0}">*[System[(EventID={1}) and (EventRecordID &gt; {2})]]</Select>' -f $channel.Name, $_, $cursor
+            }) -join ''
+            $filterXml = '<QueryList><Query Id="0">{0}</Query></QueryList>' -f $selects
+            $records = @(Get-WinEvent -FilterXml $filterXml -MaxEvents 100 -Oldest -ErrorAction Stop)
             foreach ($record in $records) {
-                $networkEvent = $record.Id -in @(5156, 5157)
+                $networkEvent = $record.Id -in $firewallEventIds
                 $directionValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'Direction' } else { $null }
                 $direction = switch ($directionValue) {
                     '%%14592' { 'Inbound'; break }

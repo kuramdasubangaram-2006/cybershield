@@ -605,20 +605,60 @@ WINDOWS_AGENT_EVENT_RULES = {
     ("security", 4625): ("Windows sign-in failed", None, None),
     ("security", 4634): ("Windows account logged off", None, None),
     ("security", 4647): ("Windows user initiated logoff", None, None),
+    ("security", 4648): ("Windows sign-in used explicit credentials", None, None),
     ("security", 4672): ("Windows special privileges assigned", None, None),
     ("security", 4688): ("Windows process created", None, None),
+    ("security", 4689): ("Windows process exited", None, None),
+    ("security", 4697): ("Windows service installed", "High", "Review the service name, executable path, and installer account."),
+    ("security", 4698): ("Windows scheduled task created", "Medium", "Review the task action, trigger, and creator."),
+    ("security", 4699): ("Windows scheduled task deleted", None, None),
+    ("security", 4700): ("Windows scheduled task enabled", None, None),
+    ("security", 4701): ("Windows scheduled task disabled", None, None),
+    ("security", 4702): ("Windows scheduled task updated", None, None),
+    ("security", 4719): ("Windows audit policy changed", "High", "Review the changed audit settings and the account that made the change."),
     ("security", 4720): ("Windows user account created", None, None),
     ("security", 4722): ("Windows user account enabled", None, None),
+    ("security", 4723): ("Windows account password change attempted", None, None),
     ("security", 4724): ("Windows password reset attempt", None, None),
     ("security", 4725): ("Windows user account disabled", None, None),
     ("security", 4726): ("Windows user account deleted", None, None),
+    ("security", 4727): ("Windows global security group created", None, None),
+    ("security", 4728): ("Windows member added to global security group", None, None),
     ("security", 4732): ("Windows local security group membership changed", None, None),
+    ("security", 4733): ("Windows member removed from local security group", None, None),
+    ("security", 4735): ("Windows local security group changed", None, None),
+    ("security", 4737): ("Windows global security group changed", None, None),
+    ("security", 4739): ("Windows domain policy changed", None, None),
     ("security", 4740): ("Windows account locked out", None, None),
+    ("security", 4742): ("Windows computer account changed", None, None),
+    ("security", 4754): ("Windows universal security group created", None, None),
+    ("security", 4755): ("Windows universal security group changed", None, None),
+    ("security", 4756): ("Windows member added to universal security group", None, None),
+    ("security", 4767): ("Windows account unlocked", None, None),
     ("security", 4768): ("Windows Kerberos TGT requested", None, None),
     ("security", 4769): ("Windows Kerberos service ticket requested", None, None),
     ("security", 4771): ("Windows Kerberos pre-authentication failed", None, None),
+    ("security", 4776): ("Windows NTLM credential validation", None, None),
+    ("security", 4799): ("Windows local group membership enumerated", None, None),
+    ("security", 4825): ("Windows account denied access to Remote Desktop", None, None),
+    ("security", 4657): ("Windows registry value changed", None, None),
+    ("security", 4663): ("Windows object access audited", None, None),
+    ("security", 4946): ("Windows Firewall rule added", None, None),
+    ("security", 4947): ("Windows Firewall rule changed", None, None),
+    ("security", 4948): ("Windows Firewall rule deleted", None, None),
+    ("security", 4956): ("Windows Firewall profile changed", None, None),
+    ("security", 5024): ("Windows Firewall service started", None, None),
+    ("security", 5025): ("Windows Firewall service stopped", "High", "Confirm the firewall stop was authorized and restore the intended firewall state."),
+    ("security", 5033): ("Windows Firewall driver started", None, None),
+    ("security", 5034): ("Windows Firewall driver stopped", "High", "Confirm the firewall driver stop was authorized and restore the intended firewall state."),
+    ("security", 5152): ("Windows Firewall blocked a network packet", None, None),
+    ("security", 5153): ("Windows Firewall blocked a packet with a restrictive filter", None, None),
+    ("security", 5154): ("Windows Firewall allowed an application to listen on a port", None, None),
+    ("security", 5155): ("Windows Firewall blocked an application from listening on a port", None, None),
     ("security", 5156): ("Windows Firewall allowed a network connection", None, None),
     ("security", 5157): ("Windows Firewall blocked a network connection", None, None),
+    ("security", 5158): ("Windows Firewall allowed a local port bind", None, None),
+    ("security", 5159): ("Windows Firewall blocked a local port bind", None, None),
     ("security", 1102): ("Windows Security audit log cleared", "High", "The Windows Security audit log was cleared. Review the device and account activity."),
     ("microsoft-windows-windows defender/operational", 1116): ("Microsoft Defender threat detected", "High", "Microsoft Defender reported a threat on this device. Review the threat in Windows Security."),
     ("microsoft-windows-windows defender/operational", 1117): ("Microsoft Defender action recorded", None, None),
@@ -1592,7 +1632,18 @@ def create_app():
         if platform != "all":
             filter_clause += " AND agents.platform = ?"
             row_parameters.append(platform)
-        sort_clause = f" ORDER BY {spl['sort_column']} {spl['sort_direction']}, events.id DESC LIMIT {spl['limit']}"
+        if not spl["filter_sql"] and spl["sort_column"] == "events.id" and spl["sort_direction"] == "DESC":
+            # Windows firewall connection events can dominate a high-volume feed.
+            # Keep authentication, Defender, and other security events visible in
+            # the default window, then show the newest firewall connections.
+            sort_clause = (
+                " ORDER BY CASE WHEN events.channel = 'Security' AND events.event_id IN "
+                "(5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159) "
+                f"THEN 1 ELSE 0 END, {spl['sort_column']} {spl['sort_direction']}, events.id DESC "
+                f"LIMIT {spl['limit']}"
+            )
+        else:
+            sort_clause = f" ORDER BY {spl['sort_column']} {spl['sort_direction']}, events.id DESC LIMIT {spl['limit']}"
         if user["role"] == "admin":
             agents = db.execute(
                 "SELECT id, last_seen_at FROM endpoint_agents WHERE revoked_at IS NULL"

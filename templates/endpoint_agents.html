@@ -33,10 +33,10 @@
         <li>Install background monitoring using the command below. At the prompt, return here, click <strong>Copy token</strong>, then press Enter in PowerShell.</li>
         <li>Wait 15–30 seconds, refresh this page, and confirm the device says <strong>Online</strong>. Select <strong>Windows agent logs</strong> on the Agent dashboard.</li>
       </ol>
-      <p class="scanner-privacy-note">Accepted Windows event IDs: 4624, 4625, 4634, 4647, 4672, 4688, 4720, 4722, 4724, 4725, 4726, 4732, 4740, 4768, 4769, 4771, 1102, 1116, 1117, 5156, and 5157. Only event metadata is sent; usernames and full event messages are not uploaded.</p>
+      <p class="scanner-privacy-note"><strong>Supported Windows Security IDs:</strong> 1102, 4624–4625, 4634, 4647–4648, 4657, 4663, 4672, 4688–4689, 4697–4702, 4719, 4720, 4722–4728, 4732–4733, 4735, 4737, 4739–4740, 4742, 4754–4756, 4767–4769, 4771, 4776, 4799, 4825, 4946–4948, 4956, 5024–5025, 5033–5034, and 5152–5159. Defender Operational IDs: 1116–1117. This is a curated supported set, not every ID that Windows or Splunk can record; availability depends on Windows version, audit policies, log channels, and permissions. Only event metadata is sent; usernames and full event messages are not uploaded.</p>
       <div class="agent-action-row"><a class="primary-link" href="{{ url_for('download_windows_agent') }}">Download Windows agent <span aria-hidden="true">↓</span></a></div>
       <div class="agent-command-guide">
-        <h4>PowerShell audit setup</h4><p>Run as administrator. These audit policies make Windows write the matching Security events. Process creation and Kerberos success auditing can produce a high event volume.</p>
+        <h4>PowerShell audit setup</h4><p>Run as administrator. These policies enable the common authentication, account, process, task, audit, and firewall event sources supported by the agent. Process creation, object access, and allowed-firewall-connection auditing can create a high event volume.</p>
         <pre><code>auditpol /set /subcategory:"Logon" /success:enable /failure:enable
 auditpol /set /subcategory:"Logoff" /success:enable
 auditpol /set /subcategory:"Other Logon/Logoff Events" /success:enable /failure:enable
@@ -47,10 +47,20 @@ auditpol /set /subcategory:"Security Group Management" /success:enable /failure:
 auditpol /set /subcategory:"Account Lockout" /failure:enable
 auditpol /set /subcategory:"Kerberos Authentication Service" /success:enable /failure:enable
 auditpol /set /subcategory:"Kerberos Service Ticket Operations" /success:enable /failure:enable
+auditpol /set /subcategory:"Credential Validation" /success:enable /failure:enable
+auditpol /set /subcategory:"Process Termination" /success:enable
+auditpol /set /subcategory:"Audit Policy Change" /success:enable /failure:enable
+auditpol /set /subcategory:"Other Object Access Events" /success:enable /failure:enable
+auditpol /set /subcategory:"File System" /success:enable /failure:enable
+auditpol /set /subcategory:"Registry" /success:enable /failure:enable
+auditpol /set /subcategory:"Security System Extension" /success:enable
+auditpol /set /subcategory:"MPSSVC Rule-Level Policy Change" /success:enable /failure:enable
+auditpol /set /subcategory:"Filtering Platform Packet Drop" /success:enable /failure:enable
+auditpol /set /subcategory:"Filtering Platform Connection" /success:enable /failure:enable
 auditpol /get /category:*</code></pre>
         <p>Kerberos events 4768, 4769, and 4771 are normally recorded on the domain controller that handles the authentication. A workstation agent only reads that workstation's own Security log. To collect those IDs, run the agent on an authorized domain controller.</p>
-        <p>To include source/destination IPs, ports, and protocol from firewall events, optionally enable Windows Firewall connection auditing; success auditing can create many Security events.</p>
-        <pre><code>auditpol /set /category:"System" /subcategory:"Filtering Platform Connection" /success:enable /failure:enable</code></pre>
+        <p>Firewall IDs include packet drops (5152–5153), app listen decisions (5154–5155), network connections (5156–5157), local port binds (5158–5159), and firewall rule/profile/service changes (4946–4948, 4956, 5024–5025, 5033–5034). Where Windows includes the fields, the agent sends IPs, ports, protocol, and direction. Allowed connection auditing (5156) can be very noisy; disable its success audit if it overwhelms the feed.</p>
+        <p>Some event types require object-specific auditing (SACLs), domain-controller logs, or a supported Windows edition. Kerberos events 4768, 4769, and 4771 are normally recorded on the domain controller handling authentication. The agent does not invent events and does not backfill records that existed before collection began.</p>
         <p><strong>Verify Windows recorded a new failed sign-in (4625)</strong></p>
         <pre><code>Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625} -MaxEvents 1 | Select-Object TimeCreated, Id, RecordId</code></pre>
         <p>The collector does not backfill events from before it first starts. Enable the relevant audit policy, run a fresh test event while the agent is online, then refresh the dashboard and choose <strong>Windows agent logs</strong>.</p>
