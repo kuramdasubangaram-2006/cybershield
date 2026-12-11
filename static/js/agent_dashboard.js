@@ -184,7 +184,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const height = Math.max(3, count / max * 100);
       return `<div class="agent-volume-slot" title="${count} event(s)"><span style="height:${height}%"></span><small>${index + 1}</small></div>`;
     }).join("");
-    volumeChart.innerHTML = `<div class="agent-volume-bars">${bars}</div><div class="agent-volume-axis"><span>Earlier</span><span>Now</span></div><small class="agent-chart-note">${total ? `Using ${total} matching event(s) returned by the selected filter; feed shows up to 100.` : "No matching event timestamps to chart."}</small>`;
+    volumeChart.innerHTML = `<div class="agent-volume-bars">${bars}</div><div class="agent-volume-axis"><span>Earlier</span><span>Now</span></div><small class="agent-chart-note">${total ? `Using ${total} matching event(s) returned by the selected filter; feed shows up to 500.` : "No matching event timestamps to chart."}</small>`;
   };
 
   const refresh = async () => {

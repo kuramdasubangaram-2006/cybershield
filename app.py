@@ -792,7 +792,9 @@ def _agent_spl_query(query, is_admin, record_id_expression):
     display_fields = None
     sort_column = "events.id"
     sort_direction = "DESC"
-    row_limit = 100
+    # Keep a wider default window so high-volume firewall events are less
+    # likely to crowd authentication and other security events out of the feed.
+    row_limit = 500
     stats_by = None
     pipeline_modifiers = []
     display_aliases = {
