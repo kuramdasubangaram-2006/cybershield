@@ -22,7 +22,8 @@
       <li>Download the PowerShell agent. Open PowerShell using <strong>Run as administrator</strong>.</li>
       <li>For source/destination IPs, ports, and protocol, enable Windows firewall connection auditing with the optional command below. It can create many Security log events.</li>
       <li>Install background monitoring with the command below. When prompted, return here, click <strong>Copy token</strong>, then press Enter in PowerShell. Do not paste the token into chat.</li>
-      <li>The agent runs hidden and starts again when this Windows account signs in. You can close PowerShell after installation.</li>
+      <li>The installer stops any older agent task before replacing its token, then starts the new agent hidden. You can close PowerShell after it confirms installation.</li>
+      <li>Wait 15–30 seconds, refresh this page, and confirm the device says <strong>Online</strong>. A running Windows task alone does not confirm a successful server check-in.</li>
       <li>Use the stop or uninstall command below to stop monitoring. Revoke a device here to block event uploads, then permanently delete it and its saved event history if needed.</li>
     </ol>
     <p class="scanner-privacy-note">Only event IDs 4624, 4625, 1102, 1116, 1117, 5156, and 5157 are allowed. With firewall connection auditing enabled, network events can include source/destination IPs, ports, protocol, and direction. Usernames and full event messages are not sent.</p>
@@ -48,6 +49,11 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code></pre>
       <pre><code>$agentFile = Get-ChildItem "$env:USERPROFILE\Downloads\cybershield-windows-agent*.ps1" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 &amp; $agentFile.FullName -InstallBackground</code></pre>
       <p>At the token prompt, click <strong>Copy token</strong> above, switch back to PowerShell, and press Enter. The agent installs and starts in the background.</p>
+      <p><strong>Reconnect if the device is not online</strong></p>
+      <p>Run these commands in Administrator PowerShell to restart the background agent with the token saved during installation. Then wait about 20 seconds and refresh this page.</p>
+      <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground
+Start-Sleep -Seconds 2
+Start-ScheduledTask -TaskName CyberShieldWindowsAgent</code></pre>
       <p><strong>Stop:</strong></p>
       <pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground</code></pre>
       <p><strong>Uninstall and remove the saved token:</strong></p>
