@@ -221,7 +221,11 @@ while ($true) {
                     default { $null }
                 }
                 $protocolValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'Protocol' } else { $null }
-                $sourcePortValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'SourcePort' } else { $null }
+                $sourcePortValue = if ($networkEvent) {
+                    Get-EventField -Record $record -FieldName 'SourcePort'
+                } elseif ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) {
+                    Get-EventField -Record $record -FieldName 'IpPort'
+                } else { $null }
                 $destinationPortValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'DestPort' } else { $null }
                 $batch.Add(@{
                     channel = $channel.Name
@@ -229,7 +233,7 @@ while ($true) {
                     record_id = [string]$record.RecordId
                     event_time = $record.TimeCreated.ToUniversalTime().ToString('o')
                     source_ip = if ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) { Get-SourceIp -Record $record } elseif ($networkEvent) { Get-EventField -Record $record -FieldName 'SourceAddress' } else { $null }
-                    source_port = if ($networkEvent -and $sourcePortValue -match '^\d{1,5}$') { [int]$sourcePortValue } else { $null }
+                    source_port = if ($sourcePortValue -match '^[1-9]\d{0,4}$' -and [int]$sourcePortValue -le 65535) { [int]$sourcePortValue } else { $null }
                     destination_ip = if ($networkEvent) { Get-EventField -Record $record -FieldName 'DestAddress' } else { $null }
                     destination_port = if ($networkEvent -and $destinationPortValue -match '^\d{1,5}$') { [int]$destinationPortValue } else { $null }
                     network_protocol = if ($networkEvent -and $protocolValue -match '^\d{1,3}$') { $protocolValue } else { $null }
