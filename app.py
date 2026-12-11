@@ -1632,18 +1632,32 @@ def create_app():
         if platform != "all":
             filter_clause += " AND agents.platform = ?"
             row_parameters.append(platform)
-        if not spl["filter_sql"] and spl["sort_column"] == "events.id" and spl["sort_direction"] == "DESC":
-            # Windows firewall connection events can dominate a high-volume feed.
-            # Keep authentication, Defender, and other security events visible in
-            # the default window, then show the newest firewall connections.
-            sort_clause = (
-                " ORDER BY CASE WHEN events.channel = 'Security' AND events.event_id IN "
-                "(5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159) "
-                f"THEN 1 ELSE 0 END, {spl['sort_column']} {spl['sort_direction']}, events.id DESC "
-                f"LIMIT {spl['limit']}"
-            )
-        else:
-            sort_clause = f" ORDER BY {spl['sort_column']} {spl['sort_direction']}, events.id DESC LIMIT {spl['limit']}"
+        default_event_feed = not spl["filter_sql"] and spl["sort_column"] == "events.id" and spl["sort_direction"] == "DESC"
+        sort_clause = f" ORDER BY {spl['sort_column']} {spl['sort_direction']}, events.id DESC LIMIT {spl['limit']}"
+        firewall_predicate = "events.channel = 'Security' AND events.event_id IN (5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159)"
+        firewall_reserve = min(100, max(1, spl["limit"] // 5))
+
+        def fetch_event_rows(select_fields, source_sql, parameters):
+            filtered_source = source_sql + range_clause + filter_clause
+            if default_event_feed:
+                # Reserve up to one fifth of the default feed for firewall events,
+                # while using unused reserved slots for the newest other events.
+                ranked_sql = (
+                    "WITH ranked AS (SELECT " + select_fields + ", "
+                    + "CASE WHEN " + firewall_predicate + " THEN 1 ELSE 0 END AS feed_is_firewall, "
+                    + "ROW_NUMBER() OVER (PARTITION BY CASE WHEN " + firewall_predicate + " THEN 1 ELSE 0 END "
+                    + "ORDER BY events.id DESC) AS feed_rank " + filtered_source + ") "
+                    + "SELECT * FROM ranked WHERE "
+                    + f"(feed_is_firewall = 1 AND feed_rank <= {firewall_reserve}) OR "
+                    + f"(feed_is_firewall = 0 AND feed_rank <= {spl['limit']} - "
+                    + f"(SELECT COUNT(*) FROM ranked AS fw WHERE fw.feed_is_firewall = 1 AND fw.feed_rank <= {firewall_reserve})) "
+                    + f"ORDER BY id DESC LIMIT {spl['limit']}"
+                )
+                return db.execute(ranked_sql, parameters).fetchall()
+            return db.execute(
+                "SELECT " + select_fields + filtered_source + sort_clause,
+                parameters,
+            ).fetchall()
         if user["role"] == "admin":
             agents = db.execute(
                 "SELECT id, last_seen_at FROM endpoint_agents WHERE revoked_at IS NULL"
@@ -1658,15 +1672,14 @@ def create_app():
                     tuple(row_parameters),
                 ).fetchall()
             else:
-                rows = db.execute(
-                    "SELECT events.id, events.agent_id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
+                rows = fetch_event_rows(
+                    "events.id, events.agent_id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
                     "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction, "
-                    "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform, users.email AS account_email "
+                    "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform, users.email AS account_email ",
                     "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
-                    "JOIN users ON users.id = agents.user_id WHERE agents.revoked_at IS NULL "
-                    + range_clause + filter_clause + sort_clause,
+                    "JOIN users ON users.id = agents.user_id WHERE agents.revoked_at IS NULL ",
                     tuple(row_parameters),
-                ).fetchall()
+                )
             if current_app.config.get("DATABASE_URL"):
                 alert_count = db.execute(
                     "SELECT COUNT(*) AS count FROM endpoint_events AS events "
@@ -1696,15 +1709,14 @@ def create_app():
                     (user["id"], *row_parameters),
                 ).fetchall()
             else:
-                rows = db.execute(
-                    "SELECT events.id, events.agent_id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
+                rows = fetch_event_rows(
+                    "events.id, events.agent_id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
                     "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction, "
-                    "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform "
+                    "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform ",
                     "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
-                    "WHERE agents.user_id = ? AND agents.revoked_at IS NULL "
-                    + range_clause + filter_clause + sort_clause,
+                    "WHERE agents.user_id = ? AND agents.revoked_at IS NULL ",
                     (user["id"], *row_parameters),
-                ).fetchall()
+                )
             if current_app.config.get("DATABASE_URL"):
                 alert_count = db.execute(
                     "SELECT COUNT(*) AS count FROM endpoint_events AS events "
