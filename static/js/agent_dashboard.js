@@ -87,12 +87,20 @@ document.addEventListener("DOMContentLoaded", () => {
       cell(row, event.log_source, null, "log_source");
       cell(row, event.record_id, null, "record_id");
       cell(row, event.event_name, null, "event_name");
+      const linkedNetwork = event.network_context;
       cell(row, event.source_ip || "Not present", null, "source_ip");
       cell(row, event.source_port == null ? "Not present" : event.source_port, null, "source_port");
-      cell(row, event.destination_ip || "Not present", null, "destination_ip");
-      cell(row, event.destination_port == null ? "Not present" : event.destination_port, null, "destination_port");
-      cell(row, event.network_direction || "Not present", null, "network_direction");
-      cell(row, event.network_protocol || "Not present", null, "network_protocol");
+      const correlationLabel = "Correlated: ";
+      const correlationTitle = linkedNetwork
+        ? `Related firewall event ${linkedNetwork.event_id} (record ${linkedNetwork.record_id}); matched on ${linkedNetwork.basis}`
+        : "";
+      const destinationIpCell = cell(row, event.destination_ip || (linkedNetwork?.destination_ip ? `${correlationLabel}${linkedNetwork.destination_ip}` : "Not present"), null, "destination_ip");
+      const destinationPortCell = cell(row, event.destination_port == null ? (linkedNetwork?.destination_port == null ? "Not present" : `${correlationLabel}${linkedNetwork.destination_port}`) : event.destination_port, null, "destination_port");
+      const directionCell = cell(row, event.network_direction || (linkedNetwork?.network_direction ? `${correlationLabel}${linkedNetwork.network_direction}` : "Not present"), null, "network_direction");
+      const protocolCell = cell(row, event.network_protocol || (linkedNetwork?.network_protocol ? `${correlationLabel}${linkedNetwork.network_protocol}` : "Not present"), null, "network_protocol");
+      [destinationIpCell, destinationPortCell, directionCell, protocolCell].forEach((element) => {
+        if (correlationTitle) element.title = correlationTitle;
+      });
       const alertLevel = event.alert_level || "Info";
       const severity = cell(row, alertLevel, null, "alert_level");
       if (["Critical", "High", "Medium", "Low", "Info"].includes(alertLevel)) {
@@ -106,9 +114,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const summary = document.createElement("summary");
       summary.textContent = "View";
       const detailText = document.createElement("p");
-      detailText.textContent = alertLevel === "Info" && !event.alert_text
+      const baseDetail = alertLevel === "Info" && !event.alert_text
         ? "No alert rule matched; displayed as Info. This is not a safety verdict."
         : (event.alert_text || "Review this event in the source operating system logs.");
+      const linkedDetail = linkedNetwork
+        ? ` Related firewall evidence: event ${linkedNetwork.event_id} (${linkedNetwork.event_name}), record ${linkedNetwork.record_id}. Matched by device, source IP, source port, and a 30-second time window; correlated values are shown in the network columns.`
+        : "";
+      detailText.textContent = `${baseDetail}${linkedDetail}`;
       details.append(summary, detailText);
       detailsCell.append(details);
       return row;

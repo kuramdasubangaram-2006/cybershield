@@ -1659,7 +1659,7 @@ def create_app():
                 ).fetchall()
             else:
                 rows = db.execute(
-                    "SELECT events.id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
+                    "SELECT events.id, events.agent_id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
                     "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction, "
                     "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform, users.email AS account_email "
                     "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
@@ -1697,7 +1697,7 @@ def create_app():
                 ).fetchall()
             else:
                 rows = db.execute(
-                    "SELECT events.id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
+                    "SELECT events.id, events.agent_id, events.source_ref, events.channel, events.event_time, events.event_id, events.event_name, events.source_ip, events.source_port, "
                     "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction, "
                     "events.alert_level, events.alert_text, agents.name AS agent_name, agents.platform AS agent_platform "
                     "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
@@ -1725,6 +1725,58 @@ def create_app():
         now = datetime.now(timezone.utc)
         recent = []
         for row in ([] if spl["stats_by"] else rows):
+            network_context = None
+            auth_source_port = row["source_port"]
+            if (
+                row["agent_platform"] == "windows"
+                and row["event_id"] in (4624, 4625, 4768, 4769, 4771)
+                and row["source_ip"]
+                and auth_source_port not in (None, 0)
+            ):
+                try:
+                    auth_time = row["event_time"]
+                    if not isinstance(auth_time, datetime):
+                        auth_time = datetime.fromisoformat(str(auth_time).replace("Z", "+00:00"))
+                    if auth_time.tzinfo is None:
+                        auth_time = auth_time.replace(tzinfo=timezone.utc)
+                    lower_time = auth_time - timedelta(seconds=30)
+                    upper_time = auth_time + timedelta(seconds=30)
+                    if current_app.config.get("DATABASE_URL"):
+                        time_match = "events.event_time BETWEEN ? AND ?"
+                        time_parameters = (lower_time, upper_time)
+                    else:
+                        time_match = "datetime(events.event_time) BETWEEN datetime(?) AND datetime(?)"
+                        time_parameters = (lower_time.isoformat(), upper_time.isoformat())
+                    candidates = db.execute(
+                        "SELECT events.event_id, events.event_time, events.event_name, events.source_ref, "
+                        "events.destination_ip, events.destination_port, events.network_protocol, events.network_direction "
+                        "FROM endpoint_events AS events WHERE events.agent_id = ? AND events.channel = 'Security' "
+                        "AND events.event_id IN (5152, 5153, 5156, 5157) AND events.source_ip = ? "
+                        "AND events.source_port = ? AND " + time_match,
+                        (row["agent_id"], row["source_ip"], auth_source_port, *time_parameters),
+                    ).fetchall()
+                    if candidates:
+                        matched = min(
+                            candidates,
+                            key=lambda candidate: abs(
+                                (candidate["event_time"] if isinstance(candidate["event_time"], datetime)
+                                 else datetime.fromisoformat(str(candidate["event_time"]).replace("Z", "+00:00")))
+                                .replace(tzinfo=timezone.utc)
+                                .timestamp() - auth_time.timestamp()
+                            ),
+                        )
+                        network_context = {
+                            "event_id": matched["event_id"],
+                            "event_name": matched["event_name"],
+                            "record_id": str(matched["source_ref"]).rsplit(":", 1)[-1],
+                            "destination_ip": matched["destination_ip"],
+                            "destination_port": matched["destination_port"],
+                            "network_protocol": matched["network_protocol"],
+                            "network_direction": matched["network_direction"],
+                            "basis": "Same device, source IP and source port; within 30 seconds.",
+                        }
+                except (TypeError, ValueError, OverflowError):
+                    network_context = None
             item = {
                 "event_time": str(row["event_time"]),
                 "event_id": row["event_id"],
@@ -1737,6 +1789,7 @@ def create_app():
                 "destination_port": row["destination_port"],
                 "network_protocol": row["network_protocol"] or "",
                 "network_direction": row["network_direction"] or "",
+                "network_context": network_context,
                 "alert_level": row["alert_level"] or "Info",
                 "alert_text": row["alert_text"] or row["event_name"],
                 "agent_name": row["agent_name"],
