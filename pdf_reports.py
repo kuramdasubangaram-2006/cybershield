@@ -581,13 +581,15 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
     alert_events = [event for event in events if event.get("alert_level")]
     alert_count = len(alert_events)
     devices = len({event.get("agent_name", "") for event in events if event.get("agent_name")})
+    # Match the dashboard: events with no triggered alert rule are grouped as Info.
+    # This is an event classification, not a CVSS vulnerability severity score.
     severity_counts = Counter(
-        event.get("alert_level") for event in alert_events if event.get("alert_level")
+        event.get("alert_level") or "Info" for event in events
     )
     severity_text = " · ".join(
         f"{label}: {severity_counts.get(label, 0)}"
         for label in ("Critical", "High", "Medium", "Low", "Info")
-    ) or "No rule-based alerts"
+    ) if events else "No events in this report"
     story = [
         Paragraph("CyberShield Agent Report", title_style),
         paragraph(f"{period_label} · {generated_at} · {len(events)} events included / {total_count} available · {devices} devices · {alert_count} rule-based alerts", small_style),
@@ -595,7 +597,7 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         Spacer(1, 2 * mm),
     ]
     overview_rows = [
-        [paragraph("Alert severity counts", small_style), paragraph(severity_text, body_style)],
+        [paragraph("Event severity counts", small_style), paragraph(severity_text, body_style)],
     ]
     if admin_view:
         overview_rows.insert(0, [paragraph("Scope", small_style), paragraph("Workspace events across user accounts", body_style)])
@@ -610,11 +612,15 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
-    story.extend([overview, Paragraph("Alert severity distribution", heading_style)])
-    if alert_count:
+    story.extend([
+        overview,
+        Paragraph("Event severity distribution", heading_style),
+        paragraph("Events without a matching alert rule are grouped under Info. This is separate from CVSS vulnerability severity.", small_style),
+    ])
+    if events:
         story.append(_severity_summary_chart(severity_counts))
     else:
-        story.append(paragraph("No rule-based alerts to chart.", small_style))
+        story.append(paragraph("No events are available to chart for this period.", small_style))
 
     if alert_events:
         story.append(Paragraph("Alerts to review", heading_style))
