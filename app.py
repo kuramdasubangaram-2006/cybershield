@@ -1654,7 +1654,7 @@ def create_app():
                     + f"(feed_category = 0 AND feed_rank <= {spl['limit']} - "
                     + f"(SELECT COUNT(*) FROM ranked AS fw WHERE fw.feed_category = 1 AND fw.feed_rank <= {feed_reserve}) - "
                     + f"(SELECT COUNT(*) FROM ranked AS auth WHERE auth.feed_category = 2 AND auth.feed_rank <= {feed_reserve})) "
-                    + f"ORDER BY id DESC LIMIT {spl['limit']}"
+                    + f"ORDER BY feed_rank ASC, id DESC LIMIT {spl['limit']}"
                 )
                 return db.execute(ranked_sql, parameters).fetchall()
             return db.execute(
