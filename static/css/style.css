@@ -2152,6 +2152,10 @@ body.dashboard-page .dashboard-main::before {
 .agent-platform-option:hover,.agent-platform-option.active { color:#fff; border-color:#4ec7f2; background:rgba(23,74,105,.68); transform:translateY(-1px); }
 .agent-platform-option>span { color:#67d8ff; font-size:1.2rem; }
 .agent-platform-option small { color:#a9c1da; }
+.agent-log-platform-tabs { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 4px; }
+.agent-log-platform-tabs button { border:1px solid rgba(107,168,215,.34); border-radius:999px; padding:8px 14px; color:#c8daee; background:rgba(8,22,42,.72); font:inherit; font-size:.84rem; cursor:pointer; transition:background .16s ease,border-color .16s ease,color .16s ease; }
+.agent-log-platform-tabs button:hover,.agent-log-platform-tabs button.active { color:#fff; border-color:#50c8f2; background:rgba(24,111,151,.38); box-shadow:0 0 14px rgba(44,190,239,.16); }
+.agent-log-platform-tabs button:focus-visible { outline:2px solid #8ce7ff; outline-offset:2px; }
 .dashboard-page .agent-create-form { display:flex; align-items:end; gap:12px; }
 .dashboard-page .agent-create-form .form-control { flex:1; min-width:180px; }
 @media (max-width:700px) { .agent-platform-options { grid-template-columns:1fr; } .dashboard-page .agent-create-form { flex-direction:column; align-items:stretch; } }

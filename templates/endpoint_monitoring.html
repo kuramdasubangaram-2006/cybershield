@@ -10,11 +10,18 @@
   </div>
   <section class="agent-latest-alert" data-agent-latest-alert data-state="empty" role="status" aria-live="polite">
     <div class="agent-latest-alert-heading"><strong data-agent-alert-title>No alerts in the last 24 hours</strong><span data-agent-alert-level>—</span></div>
-    <p data-agent-alert-text>New alerts appear here when the agent reports a configured suspicious event pattern.</p>
+    <p data-agent-alert-text>New alerts appear here when an agent reports a configured suspicious event pattern.</p>
     <small data-agent-alert-meta></small>
     <small class="agent-latest-alert-rules">Rules: Defender threat (1116), Security audit log cleared (1102), 5 failed sign-ins from one IP in 5 minutes, or a successful sign-in from that IP after 5+ failures within 10 minutes.</small>
   </section>
   <div class="agent-live-status" data-agent-status role="status">Connecting to agent event feed…</div>
+  <nav class="agent-log-platform-tabs" aria-label="Filter agent logs by platform" data-agent-platform-tabs>
+    <button type="button" class="active" data-agent-platform="all" aria-pressed="true">All agent logs</button>
+    <button type="button" data-agent-platform="windows" aria-pressed="false">Windows agent logs</button>
+    <button type="button" data-agent-platform="linux" aria-pressed="false">Linux agent logs</button>
+    <button type="button" data-agent-platform="macos" aria-pressed="false">macOS agent logs</button>
+  </nav>
+  <p class="scanner-privacy-note" data-agent-platform-caption>Showing logs from all connected platforms.</p>
   <div class="agent-chart-grid" data-agent-charts>
     <section class="agent-chart-card"><h4>Event severity</h4><p>Based on the matching events shown below.</p><div class="agent-donut-row"><div class="agent-donut" data-severity-donut role="img" aria-label="Event severity distribution"><span data-severity-total>0</span></div><ul class="agent-chart-legend" data-severity-legend></ul></div></section>
     <section class="agent-chart-card"><h4>Event volume</h4><p>Events over the selected time range.</p><div class="agent-volume-chart" data-volume-chart role="img" aria-label="Endpoint agent event volume chart"></div></section>
@@ -34,6 +41,6 @@
       <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}16{% else %}15{% endif %}">Loading event feed…</td></tr></tbody>
     </table>
   </div>
-  <p class="scanner-privacy-note">These are events reported by the paired agent and matched against CyberShield’s limited local rules. This is not a full antivirus or network-wide verdict.</p>
+  <p class="scanner-privacy-note">These are events reported by the selected agent platform and matched against CyberShield’s limited local rules. This is not a full antivirus or network-wide verdict.</p>
 </section>
 <script src="{{ url_for('static', filename='js/agent_dashboard.js', v='multiplatform-agent-dashboard-1') }}" defer></script>

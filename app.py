@@ -1541,6 +1541,9 @@ def create_app():
         db = get_db()
         query = request.args.get("q", "").strip()
         time_range = request.args.get("range", "24h")
+        platform = request.args.get("platform", "all").strip().lower()
+        if platform not in ("all", "windows", "linux", "macos"):
+            return jsonify({"error": "Choose all platforms, Windows, Linux, or macOS."}), 400
         range_sql = {
             "1h": ("events.event_time >= NOW() - INTERVAL '1 hour'", "datetime(events.event_time) >= datetime('now', '-1 hour')"),
             "24h": ("events.event_time >= NOW() - INTERVAL '24 hours'", "datetime(events.event_time) >= datetime('now', '-24 hours')"),
@@ -1563,7 +1566,10 @@ def create_app():
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         filter_clause = f" AND ({spl['filter_sql']})" if spl["filter_sql"] else ""
-        row_parameters = spl["filter_parameters"]
+        row_parameters = list(spl["filter_parameters"])
+        if platform != "all":
+            filter_clause += " AND agents.platform = ?"
+            row_parameters.append(platform)
         sort_clause = f" ORDER BY {spl['sort_column']} {spl['sort_direction']}, events.id DESC LIMIT {spl['limit']}"
         if user["role"] == "admin":
             agents = db.execute(

@@ -24,6 +24,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const severityTotal = panel.querySelector("[data-severity-total]");
   const severityLegend = panel.querySelector("[data-severity-legend]");
   const volumeChart = panel.querySelector("[data-volume-chart]");
+  const platformTabs = panel.querySelector("[data-agent-platform-tabs]");
+  const platformCaption = panel.querySelector("[data-agent-platform-caption]");
+  let selectedPlatform = "all";
   let activeFilter = "";
   const rangeLabels = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", all: "all available events" };
 
@@ -59,7 +62,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     latestAlertTitle.textContent = `${alert.event_name} · Event ID ${alert.event_id}`;
     latestAlertLevel.textContent = alert.alert_level;
-    latestAlertText.textContent = alert.alert_text || "Review this event on the Windows device.";
+    latestAlertText.textContent = alert.alert_text || "Review this event on the reporting device.";
     latestAlertMeta.textContent = `${alert.agent_name} · Source IP ${alert.source_ip} · ${displayTime(alert.event_time)}`;
   };
 
@@ -71,7 +74,8 @@ document.addEventListener("DOMContentLoaded", () => {
       element.hidden = selectedFields ? !selectedFields.has(element.dataset.field) : false;
     });
     if (!events.length) {
-      showMessage(activeFilter ? "No events match this query. Try changing the filter." : "No events received yet. Connect an endpoint agent to show real device activity here.");
+      const platformLabel = { all: "agent", windows: "Windows agent", linux: "Linux agent", macos: "macOS agent" }[selectedPlatform];
+      showMessage(activeFilter ? "No events match this query. Try changing the filter." : `No ${platformLabel} logs in this time range yet.`);
       return;
     }
     const rows = events.map((event) => {
@@ -188,6 +192,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const url = new URL(panel.dataset.apiUrl, window.location.href);
       if (activeFilter) url.searchParams.set("q", activeFilter);
       url.searchParams.set("range", rangeSelect.value);
+      url.searchParams.set("platform", selectedPlatform);
       const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(response.status === 401 ? "Sign in again to view your agent feed." : (data.error || "Agent feed is temporarily unavailable."));
@@ -223,6 +228,20 @@ document.addEventListener("DOMContentLoaded", () => {
     filterInput.value = "";
     activeFilter = "";
     rangeSelect.value = "24h";
+    refresh();
+  });
+
+  platformTabs.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-agent-platform]");
+    if (!button) return;
+    selectedPlatform = button.dataset.agentPlatform;
+    platformTabs.querySelectorAll("[data-agent-platform]").forEach((tab) => {
+      const active = tab === button;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-pressed", String(active));
+    });
+    const names = { all: "all connected platforms", windows: "Windows agent logs", linux: "Linux agent logs", macos: "macOS agent logs" };
+    platformCaption.textContent = `Showing ${names[selectedPlatform]}. Charts, filters, and the event table use this selection.`;
     refresh();
   });
 

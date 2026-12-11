@@ -87,6 +87,15 @@ def stop(uninstall=False):
         print("CyberShield macOS agent stopped. Run its installer again to start it.")
 
 
+def start():
+    if not PLIST_PATH.is_file():
+        raise SystemExit("The CyberShield LaunchAgent is not installed. Run the installer from the Agents page first.")
+    result = launchctl("load", "-w", str(PLIST_PATH))
+    if result.returncode:
+        raise SystemExit("macOS could not start the LaunchAgent: " + result.stderr.strip())
+    print("CyberShield macOS agent started in the background. Refresh the Agents page in 15–30 seconds to check Online status.")
+
+
 def extract_ip(message):
     for candidate in IP_PATTERN.findall(message):
         try:
@@ -206,11 +215,13 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--install", action="store_true")
     group.add_argument("--run", action="store_true")
+    group.add_argument("--start", action="store_true")
     group.add_argument("--stop", action="store_true")
     group.add_argument("--uninstall", action="store_true")
     args = parser.parse_args()
     if args.install: install()
     elif args.run: run()
+    elif args.start: start()
     elif args.stop: stop()
     else: stop(uninstall=True)
 
