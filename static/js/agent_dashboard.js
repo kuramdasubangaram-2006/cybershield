@@ -139,29 +139,33 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!devices.length) {
       const row = document.createElement("tr");
       const message = cell(row, "No active agents for this platform.");
-      message.colSpan = 6;
+      message.colSpan = 8;
       devicesBody.append(row);
       healthSummary.textContent = "No active devices";
+      healthSummary.dataset.state = "neutral";
       return;
     }
-    let staleCount = 0;
+    let attentionCount = 0;
     devices.forEach((device) => {
       const row = document.createElement("tr");
       cell(row, device.name);
       cell(row, device.platform);
+      cell(row, device.agent_version || "Not reported");
       const connection = cell(row, device.online ? "Online" : (device.last_seen_at ? "Offline" : "Not connected yet"));
       connection.className = device.online ? "agent-health-good" : "agent-health-warning";
       cell(row, device.last_seen_at ? displayTime(device.last_seen_at) : "Not received");
       cell(row, device.last_event_at ? displayTime(device.last_event_at) : "No events received");
       const freshness = cell(row, device.event_freshness);
       freshness.className = device.event_freshness_state === "recent" ? "agent-health-good" : "agent-health-warning";
-      if (device.event_freshness_state !== "recent") staleCount += 1;
+      const diagnostic = cell(row, device.diagnostic);
+      diagnostic.className = device.diagnostic_state === "good" ? "agent-health-good" : "agent-health-warning";
+      if (device.diagnostic_state !== "good") attentionCount += 1;
       devicesBody.append(row);
     });
-    healthSummary.textContent = staleCount
-      ? `${staleCount} device(s) without an event in the last 15 minutes`
-      : "All devices reported an event within 15 minutes";
-    healthSummary.dataset.state = staleCount ? "warning" : "good";
+    healthSummary.textContent = attentionCount
+      ? `${attentionCount} device(s) need review`
+      : "All devices checking in with recent events";
+    healthSummary.dataset.state = attentionCount ? "warning" : "good";
   };
 
   const renderEvents = (events, displayFields) => {

@@ -2001,8 +2001,11 @@ def create_app():
             device_parameters.append(platform)
         device_rows = db.execute(
             "SELECT agents.id, agents.name, agents.platform, agents.last_seen_at, "
+            "agents.warning_channels, agents.agent_version, "
             "(SELECT MAX(events.event_time) FROM endpoint_events AS events "
-            "WHERE events.agent_id = agents.id) AS last_event_at "
+            "WHERE events.agent_id = agents.id) AS last_event_at, "
+            "(SELECT MAX(events.created_at) FROM endpoint_events AS events "
+            "WHERE events.agent_id = agents.id) AS last_event_received_at "
             "FROM endpoint_agents AS agents WHERE " + " AND ".join(device_scope)
             + " ORDER BY agents.name, agents.id",
             tuple(device_parameters),
@@ -2010,11 +2013,12 @@ def create_app():
         devices = []
         for device in device_rows:
             last_event_at = device["last_event_at"]
+            last_event_received_at = device["last_event_received_at"]
             freshness_state = "waiting"
             freshness_label = "Waiting for first event"
-            if last_event_at:
+            if last_event_received_at:
                 try:
-                    event_age = now - parse_utc_datetime(last_event_at)
+                    event_age = now - parse_utc_datetime(last_event_received_at)
                     if timedelta(0) <= event_age <= timedelta(minutes=15):
                         freshness_state = "recent"
                         freshness_label = "Recent · within 15 min"
@@ -2027,14 +2031,39 @@ def create_app():
                 except (TypeError, ValueError, OverflowError):
                     freshness_state = "warning"
                     freshness_label = "Event time unavailable"
+            online = _agent_is_online(device["last_seen_at"], now)
+            reported_warnings = [
+                channel for channel in str(device["warning_channels"] or "").split(",") if channel
+            ]
+            diagnostic_state = "warning"
+            if not online:
+                if not device["last_seen_at"]:
+                    diagnostic = "No accepted check-in yet. Verify the service, network access, and active device token."
+                else:
+                    try:
+                        checkin_age = now - parse_utc_datetime(device["last_seen_at"])
+                        minutes = max(2, int(checkin_age.total_seconds() // 60))
+                        diagnostic = f"No accepted check-in for about {minutes} min. Check the service, network, and token status under Manage agents."
+                    except (TypeError, ValueError, OverflowError):
+                        diagnostic = "No recent accepted check-in. Check the service, network, and token status under Manage agents."
+            elif reported_warnings:
+                diagnostic = "Agent-reported log read warning(s): " + ", ".join(reported_warnings) + ". Check the source and required permissions."
+            elif freshness_state == "recent":
+                diagnostic_state = "good"
+                diagnostic = "Recent event received; check-in and event ingestion are working."
+            else:
+                diagnostic = "Agent is checking in, but no matching event was received recently. This may be normal while idle; generate a supported event to confirm collection."
             devices.append({
                 "name": device["name"],
                 "platform": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(device["platform"], "Unknown"),
-                "online": _agent_is_online(device["last_seen_at"], now),
+                "agent_version": device["agent_version"],
+                "online": online,
                 "last_seen_at": str(device["last_seen_at"]) if device["last_seen_at"] else None,
                 "last_event_at": str(last_event_at) if last_event_at else None,
                 "event_freshness": freshness_label,
                 "event_freshness_state": freshness_state,
+                "diagnostic": diagnostic,
+                "diagnostic_state": diagnostic_state,
             })
         return jsonify({
             "connected": len(agents),

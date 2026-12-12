@@ -16,9 +16,9 @@
   </section>
   <div class="agent-live-status" data-agent-status role="status">Connecting to agent event feed…</div>
   <section class="agent-device-health" aria-labelledby="agent-device-health-title">
-    <div class="agent-device-health-heading"><div><h4 id="agent-device-health-title">Agent status &amp; event freshness</h4><p>Last check-in shows agent connectivity. Event freshness reflects the latest configured event received.</p></div><span data-agent-health-summary>Loading device status…</span></div>
-    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Connection</th><th>Last check-in</th><th>Last event</th><th>Event freshness</th></tr></thead><tbody data-agent-devices><tr><td colspan="6">Loading device status…</td></tr></tbody></table></div>
-    <p class="agent-health-note">No recent matching events can be normal when the device is idle. This is a freshness indicator, not proof that event collection has failed.</p>
+    <div class="agent-device-health-heading"><div><h4 id="agent-device-health-title">Agent connection diagnostics</h4><p>Check-in confirms connectivity; event receipts and agent-reported warnings help identify collection issues.</p></div><span data-agent-health-summary>Loading device status…</span></div>
+    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Agent version</th><th>Connection</th><th>Last check-in</th><th>Last event</th><th>Event freshness</th><th>Diagnostic</th></tr></thead><tbody data-agent-devices><tr><td colspan="8">Loading device status…</td></tr></tbody></table></div>
+    <p class="agent-health-note">No recent matching events may be normal when a device is idle. Rejected token requests cannot be tied to a device; check the agent output for errors and confirm the token is active under Manage agents.</p>
   </section>
   <nav class="agent-log-platform-tabs" aria-label="Filter agent logs by platform" data-agent-platform-tabs>
     <button type="button" class="active" data-agent-platform="all" aria-pressed="true">All agent logs</button>
