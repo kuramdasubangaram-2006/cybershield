@@ -72,6 +72,69 @@ def display_module_name(value):
     return "Log Analysis" if value == "Nessus Report" else value
 
 
+def scanner_cvss_summary(scan_row):
+    """Summarize supplied CVSS scores from one imported scanner report only."""
+    if not scan_row:
+        return None
+    try:
+        details = scan_row["analysis_details"]
+        if isinstance(details, str):
+            details = json.loads(details)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(details, dict):
+        return None
+    findings = details.get("nessus_findings")
+    if not isinstance(findings, list):
+        return None
+
+    counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Unscored": 0}
+    scored = 0
+    for finding in findings:
+        if not isinstance(finding, dict):
+            counts["Unscored"] += 1
+            continue
+        candidates = (
+            (finding.get("cvss4_score_reported"), "v4.0"),
+            (finding.get("cvss3_score_calculated"), "v3.1"),
+            (finding.get("cvss3_score_reported"), "v3"),
+            (finding.get("cvss2_score"), "v2"),
+        )
+        score = version = None
+        for raw_score, raw_version in candidates:
+            try:
+                candidate_score = float(raw_score)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= candidate_score <= 10:
+                score, version = candidate_score, raw_version
+                break
+        if score is None:
+            counts["Unscored"] += 1
+            continue
+        scored += 1
+        if score == 0:
+            counts["Unscored"] += 1
+        elif score >= 9.0 and version != "v2":
+            counts["Critical"] += 1
+        elif score >= 7.0:
+            counts["High"] += 1
+        elif score >= 4.0:
+            counts["Medium"] += 1
+        else:
+            counts["Low"] += 1
+
+    return {
+        "report_id": scan_row["id"],
+        "report_target": scan_row["target"],
+        "report_time": str(scan_row["created_at"]),
+        "report_url": url_for("scan_detail", scan_id=scan_row["id"]),
+        "finding_count": len(findings),
+        "scored_count": scored,
+        "counts": counts,
+    }
+
+
 def ensure_saved_log_summaries(details):
     """Build missing report charts from already-saved parsed log events only."""
     events = details.get("log_events")
@@ -1991,11 +2054,18 @@ def create_app():
                     latest_alert_row["event_name"], latest_alert_row["alert_text"],
                 ),
             }
+        scanner_report_row = db.execute(
+            "SELECT id, target, created_at, analysis_details FROM scans "
+            "WHERE user_id = ? AND module = 'Nessus Report' AND user_hidden_at IS NULL "
+            "ORDER BY id DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
         return jsonify({
             "connected": len(agents),
             "online": sum(_agent_is_online(agent["last_seen_at"], now) for agent in agents),
             "alerts_24h": alert_count,
             "latest_alert": latest_alert,
+            "cvss_summary": scanner_cvss_summary(scanner_report_row),
             "events": recent,
             "stats": stats_rows,
             "stats_field": spl["stats_by"][0] if spl["stats_by"] else None,
