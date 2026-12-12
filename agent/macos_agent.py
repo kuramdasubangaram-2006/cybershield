@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""CyberShield macOS Unified Logging agent; uploads only selected auth-event metadata."""
+"""CyberShield macOS Unified Log and OpenBSM audit metadata collector."""
 import argparse
+import csv
 import datetime as dt
 import getpass
 import hashlib
@@ -9,7 +10,9 @@ import json
 import os
 import plistlib
 from pathlib import Path
+import pwd
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -18,19 +21,26 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.0.0"
-APP_DIR = Path.home() / "Library" / "Application Support" / "CyberShield"
+VERSION = "1.1.0"
+APP_DIR = Path("/Library/Application Support/CyberShield")
 SCRIPT_PATH = APP_DIR / "macos_agent.py"
 TOKEN_PATH = APP_DIR / "device-token"
 STATE_PATH = APP_DIR / "state.json"
 LOG_DIR = APP_DIR / "logs"
-PLIST_PATH = Path.home() / "Library" / "LaunchAgents" / "com.cybershield.agent.plist"
+PLIST_PATH = Path("/Library/LaunchDaemons/com.cybershield.agent.plist")
+AUDITPIPE_PATH = "/dev/auditpipe"
+PRAUDIT_PATH = "/usr/sbin/praudit"
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
 
 
 def require_macos():
     if sys.platform != "darwin":
         raise SystemExit("This agent runs on macOS only.")
+
+
+def admin_required():
+    if os.geteuid() != 0:
+        raise SystemExit("Run this command with sudo. OpenBSM audit records require a system LaunchDaemon.")
 
 
 def secure_write(path, content, mode=0o600):
@@ -48,7 +58,25 @@ def launchctl(*args, check=False):
 
 
 def install():
-    token = getpass.getpass("Paste the private device token (input is hidden): ").strip()
+    admin_required()
+    old_token = ""
+    sudo_user = os.environ.get("SUDO_USER")
+    if sudo_user and sudo_user != "root":
+        try:
+            old_home = Path(pwd.getpwnam(sudo_user).pw_dir)
+            old_app_dir = old_home / "Library" / "Application Support" / "CyberShield"
+            old_token = (old_app_dir / "device-token").read_text(encoding="utf-8").strip()
+            old_plist = old_home / "Library" / "LaunchAgents" / "com.cybershield.agent.plist"
+            if old_plist.exists():
+                launchctl("bootout", f"gui/{pwd.getpwnam(sudo_user).pw_uid}", str(old_plist))
+                old_plist.unlink(missing_ok=True)
+            if old_app_dir.exists():
+                shutil.rmtree(old_app_dir, ignore_errors=True)
+        except (KeyError, OSError):
+            old_token = ""
+    prompt = ("Paste the private device token (input is hidden; press Enter to reuse this Mac's existing token): "
+              if old_token else "Paste the private device token (input is hidden): ")
+    token = getpass.getpass(prompt).strip() or old_token
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         raise SystemExit("The device token format is invalid. Copy the full token from CyberShield and try again.")
     APP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -58,7 +86,6 @@ def install():
     secure_write(TOKEN_PATH, token)
     secure_write(STATE_PATH, json.dumps({"seen": []}))
     PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(PLIST_PATH.parent, 0o700)
     plist = {
         "Label": "com.cybershield.agent",
         "ProgramArguments": [sys.executable, str(SCRIPT_PATH), "--run"],
@@ -69,16 +96,17 @@ def install():
     }
     PLIST_PATH.write_bytes(plistlib.dumps(plist))
     os.chmod(PLIST_PATH, 0o600)
-    launchctl("unload", "-w", str(PLIST_PATH))
-    result = launchctl("load", "-w", str(PLIST_PATH))
+    launchctl("bootout", "system", str(PLIST_PATH))
+    result = launchctl("bootstrap", "system", str(PLIST_PATH))
     if result.returncode:
-        raise SystemExit("macOS could not start the LaunchAgent: " + result.stderr.strip())
-    print("CyberShield macOS agent installed and started for this account.")
-    print("It sends selected SSH/sudo event types and IPs only when present in the system log. Full messages and usernames are not uploaded.")
+        raise SystemExit("macOS could not start the LaunchDaemon: " + result.stderr.strip())
+    print("CyberShield macOS system agent installed and started.")
+    print("It reads selected SSH/sudo Unified Log events and OpenBSM audit event IDs when the OS exposes them. Raw log messages and usernames are not uploaded.")
 
 
 def stop(uninstall=False):
-    launchctl("unload", "-w", str(PLIST_PATH))
+    admin_required()
+    launchctl("bootout", "system", str(PLIST_PATH))
     if uninstall:
         PLIST_PATH.unlink(missing_ok=True)
         shutil.rmtree(APP_DIR, ignore_errors=True)
@@ -88,12 +116,13 @@ def stop(uninstall=False):
 
 
 def start():
+    admin_required()
     if not PLIST_PATH.is_file():
-        raise SystemExit("The CyberShield LaunchAgent is not installed. Run the installer from the Agents page first.")
-    result = launchctl("load", "-w", str(PLIST_PATH))
+        raise SystemExit("The CyberShield system LaunchDaemon is not installed. Run the installer from the Agents page first.")
+    result = launchctl("bootstrap", "system", str(PLIST_PATH))
     if result.returncode:
-        raise SystemExit("macOS could not start the LaunchAgent: " + result.stderr.strip())
-    print("CyberShield macOS agent started in the background. Refresh the Agents page in 15–30 seconds to check Online status.")
+        raise SystemExit("macOS could not start the LaunchDaemon: " + result.stderr.strip())
+    print("CyberShield macOS system agent started. Refresh the Agents page in 15–30 seconds to check Online status.")
 
 
 def extract_ip(message):
@@ -172,6 +201,70 @@ def collect():
     return records_from_json(result.stdout)
 
 
+def audit_event_names():
+    """Read the event-name catalog shipped by this Mac instead of assuming IDs."""
+    names = {}
+    try:
+        for line in Path("/etc/security/audit_event").read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(":", 3)
+            if len(parts) >= 3 and parts[0].isdigit():
+                names[int(parts[0])] = parts[1]
+    except OSError:
+        pass
+    return names
+
+
+def parse_bsm_line(line, event_names):
+    """Parse one praudit raw record; do not forward its tokens or raw text."""
+    try:
+        fields = next(csv.reader([line], delimiter=","))
+        if len(fields) < 6 or fields[0] != "20":
+            return None
+        event_id = int(fields[3])
+        stamp = dt.datetime.fromtimestamp(float(fields[5]), tz=dt.timezone.utc)
+    except (ValueError, IndexError, OverflowError, OSError, csv.Error):
+        return None
+    if not 0 <= event_id <= 65535:
+        return None
+    digest = hashlib.sha256(line.encode("utf-8", "replace")).hexdigest()
+    return {"channel": "macOS/OpenBSM Audit", "event_id": event_id,
+            "event_name": event_names.get(event_id, f"OpenBSM event {event_id}"),
+            "record_id": digest, "event_time": stamp.isoformat(timespec="seconds")}
+
+
+def open_auditpipe():
+    if not Path(AUDITPIPE_PATH).exists() or not Path(PRAUDIT_PATH).exists():
+        return None
+    try:
+        return subprocess.Popen([PRAUDIT_PATH, "-l", "-r", AUDITPIPE_PATH],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, encoding="utf-8", errors="replace", bufsize=1)
+    except OSError:
+        return None
+
+
+def collect_bsm(auditpipe, event_names):
+    if auditpipe is None or auditpipe.stdout is None or auditpipe.poll() is not None:
+        return [], False
+    records = []
+    try:
+        readable, _, _ = select.select([auditpipe.stdout], [], [], 0)
+        while readable and len(records) < 500:
+            line = auditpipe.stdout.readline()
+            if not line:
+                break
+            event = parse_bsm_line(line.strip(), event_names)
+            if event:
+                records.append(event)
+            readable, _, _ = select.select([auditpipe.stdout], [], [], 0)
+    except (OSError, ValueError):
+        return records, False
+    return records, True
+
+
 def send_batch(token, events, warnings):
     body = json.dumps({"agent_version": VERSION, "warning_channels": warnings, "events": events}, separators=(",", ":")).encode()
     request = urllib.request.Request(ENDPOINT, data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST")
@@ -186,15 +279,23 @@ def run():
     token = TOKEN_PATH.read_text(encoding="utf-8").strip()
     state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {"seen": []}
     seen = set(state.get("seen", []))
+    event_names = audit_event_names()
+    auditpipe = open_auditpipe()
     print("CyberShield macOS agent running. Press Ctrl+C to stop the foreground process.")
     while True:
         warnings = []
         try:
             records = collect()
+            bsm_records, bsm_available = collect_bsm(auditpipe, event_names)
+            records.extend(bsm_records)
+            if not bsm_available:
+                warnings.append("openbsm-audit")
+                if auditpipe is not None:
+                    auditpipe = open_auditpipe()
             events = []
             next_seen = set(seen)
             for record in records:
-                event = make_event(record)
+                event = record if record.get("channel") == "macOS/OpenBSM Audit" else make_event(record)
                 if event and event["record_id"] not in next_seen:
                     events.append(event)
                     next_seen.add(event["record_id"])
@@ -217,7 +318,7 @@ def run():
 
 def main():
     require_macos()
-    parser = argparse.ArgumentParser(description="CyberShield macOS Unified Logging agent")
+    parser = argparse.ArgumentParser(description="CyberShield macOS Unified Log and OpenBSM agent")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--install", action="store_true")
     group.add_argument("--run", action="store_true")

@@ -1957,7 +1957,7 @@ def create_app():
                 "PowerShellOperational", "Firewall", "RdpLocal", "RdpRemote",
             },
             "linux": {"systemd-journal", "auth-log", "audit-log"},
-            "macos": {"unified-log"},
+            "macos": {"unified-log", "openbsm-audit"},
         }.get(platform, set())
         if (not isinstance(warning_channels, list) or len(warning_channels) > 8
                 or any(value not in warning_allowlist for value in warning_channels)):
@@ -1989,11 +1989,20 @@ def create_app():
                     "linux/systemd journal": "Linux/systemd journal",
                     "linux/auditd": "Linux/auditd",
                 },
-                "macos": {"macos/unified log": "macOS/Unified Log"},
+                "macos": {
+                    "macos/unified log": "macOS/Unified Log",
+                    "macos/openbsm audit": "macOS/OpenBSM Audit",
+                },
             }
             if platform == "windows":
                 canonical_channel = windows_channels.get(channel_key)
                 rule = WINDOWS_AGENT_EVENT_RULES.get((channel_key, event_id))
+            elif platform == "macos" and channel_key == "macos/openbsm audit" and 0 <= event_id <= 65535:
+                canonical_channel = "macOS/OpenBSM Audit"
+                supplied_name = item.get("event_name")
+                rule = (supplied_name if isinstance(supplied_name, str)
+                        and re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", supplied_name)
+                        else f"OpenBSM audit event {event_id}", None, None)
             else:
                 canonical_channel = posix_channels.get(platform, {}).get(channel_key)
                 rule = POSIX_AGENT_EVENT_RULES.get(platform, {}).get((channel_key, event_id))
