@@ -128,7 +128,8 @@ document.addEventListener("DOMContentLoaded", () => {
     latestAlertTitle.textContent = `${alert.event_name} · Event ID ${alert.event_id}`;
     latestAlertLevel.textContent = alert.alert_level;
     latestAlertText.textContent = alert.alert_text || "Review this event on the reporting device.";
-    latestAlertMeta.textContent = `${alert.agent_name} · Source IP ${alert.source_ip} · ${displayTime(alert.event_time)}`;
+    const techniqueIds = Array.isArray(alert.mitre_attack) ? alert.mitre_attack.map((item) => item.id).join(", ") : "";
+    latestAlertMeta.textContent = `${alert.agent_name} · Source IP ${alert.source_ip} · ${displayTime(alert.event_time)}${techniqueIds ? ` · MITRE ATT&CK candidate: ${techniqueIds}` : ""}`;
   };
 
   const renderEvents = (events, displayFields) => {
@@ -172,6 +173,22 @@ document.addEventListener("DOMContentLoaded", () => {
         severity.classList.add("agent-severity", `agent-severity-${alertLevel.toLowerCase()}`);
       }
       severity.title = alertLevel === "Info" && !event.alert_text ? "No alert rule matched; displayed as Info." : (event.alert_text || "");
+      const mappingCell = cell(row, "", null, "mitre_attack");
+      if (Array.isArray(event.mitre_attack) && event.mitre_attack.length) {
+        event.mitre_attack.forEach((mapping, index) => {
+          if (index) mappingCell.append(document.createTextNode(" · "));
+          const link = document.createElement("a");
+          link.href = mapping.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = `${mapping.id} ${mapping.name}`;
+          link.title = `${mapping.tactic}. Candidate mapping; verify the source evidence.`;
+          mappingCell.append(link);
+        });
+      } else {
+        mappingCell.textContent = "No mapping";
+        mappingCell.title = "No evidence-based ATT&CK mapping is configured for this event.";
+      }
       cell(row, displayTime(event.event_time), null, "event_time");
       const detailsCell = cell(row, "", null, "details");
       const details = document.createElement("details");
@@ -188,9 +205,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const linkedDetail = linkedNetwork
         ? ` Related firewall evidence: event ${linkedNetwork.event_id} (${linkedNetwork.event_name}), record ${linkedNetwork.record_id}. Matched by device, source IP, source port, and a 30-second time window; correlated values are shown in the network columns.`
         : "";
+      const mappingDetail = Array.isArray(event.mitre_attack) && event.mitre_attack.length
+        ? ` Potential MITRE ATT&CK mapping: ${event.mitre_attack.map((item) => `${item.id} ${item.name} (${item.tactic})`).join("; ")}. This is a candidate classification, not confirmation of adversary activity.`
+        : " No evidence-based MITRE ATT&CK mapping is configured for this event.";
       detailText.textContent = explanation
-        ? `${explanation}${event.alert_text ? ` Review: ${event.alert_text}` : " This event alone is not a threat verdict."}${linkedDetail}`
-        : `${baseDetail}${linkedDetail}`;
+        ? `${explanation}${event.alert_text ? ` Review: ${event.alert_text}` : " This event alone is not a threat verdict."}${mappingDetail}${linkedDetail}`
+        : `${baseDetail}${mappingDetail}${linkedDetail}`;
       details.append(summary, detailText);
       detailsCell.append(details);
       return row;

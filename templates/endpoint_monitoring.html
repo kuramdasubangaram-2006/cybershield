@@ -37,10 +37,10 @@
     <table class="data-table"><thead><tr><th data-agent-stats-heading>Group</th><th>Count</th></tr></thead><tbody data-agent-stats></tbody></table>
   </div>
   <div class="table-responsive" data-agent-events-wrap>
-    <table class="data-table"><thead><tr><th data-field="device">Device</th>{% if current_user.role == 'admin' %}<th data-field="account_email">Account</th>{% endif %}<th data-field="platform">Platform</th><th data-field="event_id">Event ID</th><th data-field="log_source">Log source</th><th data-field="record_id">Record ID</th><th data-field="event_name">Event</th><th data-field="source_ip">Source IP</th><th data-field="source_port">Source port</th><th data-field="destination_ip">Destination IP</th><th data-field="destination_port">Destination port</th><th data-field="network_direction">Direction</th><th data-field="network_protocol">Protocol</th><th data-field="alert_level">Severity</th><th data-field="event_time">Event time</th><th data-field="details">Details</th></tr></thead>
-      <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}16{% else %}15{% endif %}">Loading event feed…</td></tr></tbody>
+    <table class="data-table"><thead><tr><th data-field="device">Device</th>{% if current_user.role == 'admin' %}<th data-field="account_email">Account</th>{% endif %}<th data-field="platform">Platform</th><th data-field="event_id">Event ID</th><th data-field="log_source">Log source</th><th data-field="record_id">Record ID</th><th data-field="event_name">Event</th><th data-field="source_ip">Source IP</th><th data-field="source_port">Source port</th><th data-field="destination_ip">Destination IP</th><th data-field="destination_port">Destination port</th><th data-field="network_direction">Direction</th><th data-field="network_protocol">Protocol</th><th data-field="alert_level">Severity</th><th data-field="mitre_attack">MITRE ATT&amp;CK</th><th data-field="event_time">Event time</th><th data-field="details">Details</th></tr></thead>
+      <tbody data-agent-events><tr><td colspan="{% if current_user.role == 'admin' %}17{% else %}16{% endif %}">Loading event feed…</td></tr></tbody>
     </table>
   </div>
-  <p class="scanner-privacy-note">These are events reported by the selected agent platform and matched against CyberShield’s limited local rules. This is not a full antivirus or network-wide verdict.</p>
+  <p class="scanner-privacy-note">ATT&amp;CK entries are evidence-based candidate mappings for supported event patterns, not confirmed adversary behavior. Unmapped events stay unmapped. These agent events are not a full antivirus or network-wide verdict.</p>
 </section>
 <script src="{{ url_for('static', filename='js/agent_dashboard.js', v='linux-event-explanations-1') }}" defer></script>

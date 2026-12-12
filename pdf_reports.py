@@ -674,6 +674,31 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
             paragraph("No configured suspicious-event rule triggered in the included records. This does not prove the device is free of threats.", small_style),
         ])
 
+    technique_counts = Counter(
+        (mapping.get("id", ""), mapping.get("name", ""), mapping.get("tactic", ""))
+        for event in events for mapping in event.get("mitre_attack", [])
+        if mapping.get("id") and mapping.get("name")
+    )
+    if technique_counts:
+        story.append(Paragraph("Potential MITRE ATT&amp;CK mappings", heading_style))
+        mapping_rows = [[paragraph("Technique", small_style), paragraph("Tactic", small_style), paragraph("Events", small_style)]]
+        for (technique_id, technique_name, tactic), count in technique_counts.most_common():
+            mapping_rows.append([
+                paragraph(f"{technique_id} · {technique_name}", table_style),
+                paragraph(tactic, table_style),
+                paragraph(str(count), table_style),
+            ])
+        mapping_table = Table(mapping_rows, colWidths=[76 * mm, page_width - (2 * page_margin) - 92 * mm, 16 * mm], repeatRows=1, hAlign="LEFT")
+        mapping_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8f0f4")),
+            ("BOX", (0, 0), (-1, -1), 0.45, colors.HexColor("#cbd9df")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#d8e3e8")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+        story.extend([mapping_table, paragraph("Mappings are candidate classifications based on the collected event and configured correlation rules. They do not confirm adversary behavior.", small_style)])
+
     story.append(Paragraph("Event log", heading_style))
     headers = ["Time (IST)", "Device", "Platform", "Event ID", "Event", "Alert level", "Source IP:port", "Destination IP:port", "Protocol / direction", "Record ID"]
     if admin_view:

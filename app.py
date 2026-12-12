@@ -749,6 +749,75 @@ POSIX_AGENT_EVENT_RULES = {
     },
 }
 
+MITRE_ATTACK_TECHNIQUES = {
+    "T1110.001": {
+        "name": "Password Guessing",
+        "tactic": "Credential Access",
+        "url": "https://attack.mitre.org/techniques/T1110/001/",
+    },
+    "T1078": {
+        "name": "Valid Accounts",
+        "tactic": "Initial Access / Persistence / Privilege Escalation / Defense Evasion",
+        "url": "https://attack.mitre.org/techniques/T1078/",
+    },
+    "T1548.003": {
+        "name": "Sudo and Sudo Caching",
+        "tactic": "Privilege Escalation",
+        "url": "https://attack.mitre.org/techniques/T1548/003/",
+    },
+    "T1053.005": {
+        "name": "Scheduled Task",
+        "tactic": "Execution / Persistence / Privilege Escalation",
+        "url": "https://attack.mitre.org/techniques/T1053/005/",
+    },
+    "T1543.003": {
+        "name": "Windows Service",
+        "tactic": "Persistence / Privilege Escalation",
+        "url": "https://attack.mitre.org/techniques/T1543/003/",
+    },
+    "T1685.005": {
+        "name": "Clear Windows Event Logs",
+        "tactic": "Defense Impairment",
+        "url": "https://attack.mitre.org/techniques/T1685/005/",
+    },
+}
+
+
+def mitre_attack_mappings(platform, event_id, event_name="", alert_text=""):
+    """Return conservative, evidence-based ATT&CK candidates for endpoint events."""
+    platform = str(platform or "").strip().lower()
+    try:
+        event_id = int(event_id)
+    except (TypeError, ValueError):
+        return []
+    name = str(event_name or "").strip().casefold()
+    alert = str(alert_text or "").casefold()
+    technique_ids = []
+
+    # Correlation rules require five failures from one source before mapping
+    # authentication activity to password guessing / valid-account use.
+    if "five failed" in alert or "after at least five failed" in alert:
+        technique_ids.append("T1110.001")
+    if "sign-in succeeded after" in alert or "sign-in succeeded after" in alert or "signin succeeded after" in alert:
+        technique_ids.append("T1078")
+
+    if platform == "windows":
+        if event_id == 1102:
+            technique_ids.append("T1685.005")
+        elif event_id == 4698:
+            technique_ids.append("T1053.005")
+        elif event_id == 4697 or (event_id == 7045 and "service installed" in name):
+            technique_ids.append("T1543.003")
+    elif platform in {"linux", "macos"}:
+        if event_id == 1004 and ("sudo" in name or "privileged command" in name):
+            technique_ids.append("T1548.003")
+        elif platform == "macos" and name in {"aue_sudo", "sudo"}:
+            technique_ids.append("T1548.003")
+
+    return [dict(MITRE_ATTACK_TECHNIQUES[technique_id], id=technique_id,
+                 evidence="Candidate mapping from this event and its local correlation rule; validate the source event and context.")
+            for technique_id in dict.fromkeys(technique_ids)]
+
 
 def _parse_agent_time(value):
     if not isinstance(value, str) or len(value) > 48:
@@ -915,6 +984,7 @@ def _agent_spl_query(query, is_admin, record_id_expression):
         "destination_port": "destination_port", "dest_port": "destination_port",
         "protocol": "network_protocol", "direction": "network_direction",
         "severity": "alert_level", "alert": "details", "details": "details",
+        "mitre_attack": "mitre_attack",
         "event_time": "event_time", "_time": "event_time",
     }
     sort_fields = {
@@ -1658,6 +1728,9 @@ def create_app():
                 "network_direction": row["network_direction"],
                 "alert_level": row["alert_level"],
                 "alert_text": row["alert_text"],
+                "mitre_attack": mitre_attack_mappings(
+                    row["agent_platform"], row["event_id"], row["event_name"], row["alert_text"]
+                ),
                 "agent_name": row["agent_name"],
                 "platform": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(row["agent_platform"], "Unknown"),
             }
@@ -1873,6 +1946,9 @@ def create_app():
                 "network_context": network_context,
                 "alert_level": row["alert_level"] or "Info",
                 "alert_text": row["alert_text"] or row["event_name"],
+                "mitre_attack": mitre_attack_mappings(
+                    row["agent_platform"], row["event_id"], row["event_name"], row["alert_text"]
+                ),
                 "agent_name": row["agent_name"],
                 "platform": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(row["agent_platform"], "Unknown"),
             }
@@ -1892,7 +1968,7 @@ def create_app():
         latest_alert_parameters = (user["id"],) if user["role"] != "admin" else ()
         latest_alert_row = db.execute(
             "SELECT events.id, events.event_id, events.event_name, events.alert_level, events.alert_text, "
-            "events.event_time, events.source_ip, agents.name AS agent_name "
+            "events.event_time, events.source_ip, agents.name AS agent_name, agents.platform AS agent_platform "
             "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
             "WHERE agents.revoked_at IS NULL AND events.alert_level IS NOT NULL AND "
             + latest_alert_age_clause + latest_alert_scope
@@ -1910,6 +1986,10 @@ def create_app():
                 "event_time": str(latest_alert_row["event_time"]),
                 "source_ip": latest_alert_row["source_ip"] or "Not present",
                 "agent_name": latest_alert_row["agent_name"],
+                "mitre_attack": mitre_attack_mappings(
+                    latest_alert_row["agent_platform"], latest_alert_row["event_id"],
+                    latest_alert_row["event_name"], latest_alert_row["alert_text"],
+                ),
             }
         return jsonify({
             "connected": len(agents),
@@ -2370,6 +2450,12 @@ def create_app():
                 + alert_age_clause + " ORDER BY events.created_at DESC, events.id DESC",
                 (user["id"],),
             ).fetchall()
+        endpoint_alerts = [
+            dict(alert) | {"mitre_attack": mitre_attack_mappings(
+                alert["platform"], alert["event_id"], alert["event_name"], alert["alert_text"]
+            )}
+            for alert in endpoint_alerts
+        ]
         review_items = [scan for scan in scans if risk_level(scan["risk"]) in {"Low", "Medium", "High", "Critical"}]
         return render_template(
             "alerts_history.html",
