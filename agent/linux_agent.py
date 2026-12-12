@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -25,6 +25,31 @@ TOKEN_PATH = STATE_DIR / "device-token"
 STATE_PATH = STATE_DIR / "state.json"
 UNIT_PATH = Path("/etc/systemd/system/cybershield-agent.service")
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
+AUDIT_LOG_PATH = Path("/var/log/audit/audit.log")
+AUDIT_TYPE_IDS = {
+    "USER_AUTH": 1100, "USER_ACCT": 1101, "USER_MGMT": 1102,
+    "CRED_ACQ": 1103, "CRED_DISP": 1104, "USER_START": 1105,
+    "USER_END": 1106, "USER_AVC": 1107, "USER_CHAUTHTOK": 1108,
+    "USER_ERR": 1109, "CRED_REFR": 1110, "USYS_CONFIG": 1111,
+    "USER_LOGIN": 1112, "USER_LOGOUT": 1113, "ADD_USER": 1114,
+    "DEL_USER": 1115, "ADD_GROUP": 1116, "DEL_GROUP": 1117,
+    "DAC_CHECK": 1118, "CHGRP_ID": 1119, "USER_SELINUX_ERR": 1122,
+    "USER_CMD": 1123, "USER_TTY": 1124, "CHUSER_ID": 1125,
+    "GRP_AUTH": 1126, "MAC_CHECK": 1127, "ACCT_LOCK": 1128,
+    "ACCT_UNLOCK": 1129, "SERVICE_START": 1135, "SERVICE_STOP": 1136,
+    "SYSCALL": 1300, "PATH": 1302, "IPC": 1303, "SOCKETCALL": 1304,
+    "CONFIG_CHANGE": 1305, "SOCKADDR": 1306, "CWD": 1307,
+    "EXECVE": 1309, "MQ_OPEN": 1312, "MQ_SENDRECV": 1313,
+    "MQ_NOTIFY": 1314, "MQ_GETSETATTR": 1315, "KERNEL_OTHER": 1316,
+    "FD_PAIR": 1317, "OBJ_PID": 1318, "TTY": 1319, "EOE": 1320,
+    "BPRM_FCAPS": 1321, "CAPSET": 1322, "MMAP": 1323,
+    "NETFILTER_PKT": 1324, "NETFILTER_CFG": 1325, "SECCOMP": 1326,
+    "PROCTITLE": 1327, "KERN_MODULE": 1330, "AVC": 1400,
+}
+AUDIT_TYPE_NAMES = {value: key for key, value in AUDIT_TYPE_IDS.items()}
+AUDIT_HEADER = re.compile(
+    r"^type=(?P<type>[A-Z0-9_]+|[0-9]+)\s+msg=audit\((?P<time>[0-9]+(?:\.[0-9]+)?):(?P<serial>[0-9]+)\):"
+)
 
 
 def require_linux():
@@ -57,7 +82,21 @@ def install():
     STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(STATE_DIR, 0o700)
     secure_write(TOKEN_PATH, token)
-    secure_write(STATE_PATH, json.dumps({"cursor": ""}))
+    previous_state = {}
+    try:
+        previous_state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        previous_state = {}
+    previous_state.setdefault("cursor", "")
+    if "audit_offset" not in previous_state:
+        try:
+            audit_stat = AUDIT_LOG_PATH.stat()
+            previous_state["audit_offset"] = audit_stat.st_size
+            previous_state["audit_inode"] = audit_stat.st_ino
+        except OSError:
+            previous_state["audit_offset"] = 0
+            previous_state["audit_inode"] = None
+    secure_write(STATE_PATH, json.dumps(previous_state))
     unit = (
         "[Unit]\nDescription=CyberShield Linux security event agent\nAfter=network-online.target systemd-journald.service\nWants=network-online.target\n\n"
         "[Service]\nType=simple\nExecStart=" + sys.executable + " " + str(SCRIPT_PATH) + " --run\n"
@@ -70,7 +109,7 @@ def install():
     subprocess.run(["systemctl", "enable", "cybershield-agent.service"], check=True)
     subprocess.run(["systemctl", "restart", "cybershield-agent.service"], check=True)
     print("CyberShield Linux agent installed and started as a system service.")
-    print("It sends selected SSH/sudo event types and an IP only when found in the event. No full messages or usernames are uploaded.")
+    print("It sends selected SSH/sudo and Linux audit record types. Full messages, usernames, and command contents are not uploaded.")
 
 
 def stop(uninstall=False):
@@ -147,6 +186,85 @@ def read_records(cursor):
     return records
 
 
+def make_audit_event(line):
+    """Convert one auditd record to a minimal, privacy-safe event envelope."""
+    header = AUDIT_HEADER.match(line)
+    if not header:
+        return None
+    raw_type = header.group("type")
+    if raw_type.isdigit():
+        event_id = int(raw_type)
+        type_name = AUDIT_TYPE_NAMES.get(event_id, "AUDIT_RECORD")
+    else:
+        type_name = raw_type
+        event_id = AUDIT_TYPE_IDS.get(type_name)
+    if event_id is None or event_id not in AUDIT_TYPE_NAMES:
+        return None
+    try:
+        stamp = float(header.group("time"))
+        event_time = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat(timespec="seconds")
+    except (ValueError, OSError, OverflowError):
+        return None
+    source_ip = None
+    address_match = re.search(r"\baddr=([^\s]+)", line)
+    if address_match and address_match.group(1) not in ("?", "(null)", "-"):
+        try:
+            source_ip = str(ipaddress.ip_address(address_match.group(1)))
+        except ValueError:
+            source_ip = None
+    serial = header.group("serial")
+    digest = hashlib.sha256(line.encode("utf-8", errors="replace")).hexdigest()
+    return {
+        "channel": "Linux/auditd",
+        "event_id": event_id,
+        "record_id": f"{serial}:{digest[:48]}",
+        "event_time": event_time,
+        "source_ip": source_ip,
+    }
+
+
+def read_audit_records(state):
+    """Read new complete audit.log lines; the byte cursor advances only after upload."""
+    try:
+        current_stat = AUDIT_LOG_PATH.stat()
+        old_inode = state.get("audit_inode")
+        offset = int(state.get("audit_offset", 0)) if old_inode is not None else current_stat.st_size
+        next_state = {"audit_offset": offset, "audit_inode": current_stat.st_ino}
+        events = []
+        if old_inode is not None and old_inode != current_stat.st_ino:
+            # auditd normally renames the previous file to audit.log.1 on rotation.
+            rotated = AUDIT_LOG_PATH.with_name("audit.log.1")
+            if rotated.exists() and rotated.stat().st_ino == old_inode:
+                with rotated.open("rb") as handle:
+                    handle.seek(min(offset, rotated.stat().st_size))
+                    while True:
+                        raw = handle.readline()
+                        if not raw:
+                            break
+                        line = raw.decode("utf-8", errors="replace").strip()
+                        event = make_audit_event(line)
+                        if event:
+                            events.append(event)
+            offset = 0
+        with AUDIT_LOG_PATH.open("rb") as handle:
+            handle.seek(min(offset, current_stat.st_size))
+            while True:
+                start = handle.tell()
+                raw = handle.readline()
+                if not raw or not raw.endswith(b"\n"):
+                    # Leave an unfinished record for the next poll.
+                    next_state["audit_offset"] = start
+                    break
+                line = raw.decode("utf-8", errors="replace").strip()
+                event = make_audit_event(line)
+                if event:
+                    events.append(event)
+                next_state["audit_offset"] = handle.tell()
+        return events, next_state, None
+    except OSError as error:
+        return [], state, str(error)
+
+
 def send_batch(token, events, warnings):
     body = json.dumps({"agent_version": VERSION, "warning_channels": warnings, "events": events}, separators=(",", ":")).encode()
     request = urllib.request.Request(ENDPOINT, data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST")
@@ -173,11 +291,22 @@ def run():
             print("Warning: journal read failed: " + str(error), file=sys.stderr)
         events = [event for record in records if (event := make_event(record)) is not None]
         next_cursor = str(records[-1].get("__CURSOR") or cursor) if records else cursor
+        audit_events, next_audit_state, audit_error = read_audit_records(state)
+        if audit_error:
+            warnings.append("audit-log")
+            print("Warning: audit log read failed: " + audit_error, file=sys.stderr)
+        events.extend(audit_events)
         try:
-            send_batch(token, events, warnings)
+            if events:
+                for start in range(0, len(events), 500):
+                    send_batch(token, events[start:start + 500], warnings)
+            else:
+                send_batch(token, [], warnings)
             cursor = next_cursor
-            secure_write(STATE_PATH, json.dumps({"cursor": cursor}))
-            print(f"Sent {len(events)} selected event(s); check-in successful.")
+            state.update(next_audit_state)
+            state["cursor"] = cursor
+            secure_write(STATE_PATH, json.dumps(state))
+            print(f"Sent {len(events)} selected event record(s); check-in successful.")
         except (OSError, urllib.error.URLError, urllib.error.HTTPError, RuntimeError) as error:
             print("CyberShield check-in failed; event cursor was not advanced: " + str(error), file=sys.stderr)
         time.sleep(15)

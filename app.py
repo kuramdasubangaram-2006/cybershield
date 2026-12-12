@@ -711,6 +711,23 @@ WINDOWS_AGENT_EVENT_RULES = {
     ("microsoft-windows-terminalservices-remoteconnectionmanager/operational", 1149): ("Remote Desktop user authentication succeeded", None, None),
 }
 
+LINUX_AUDIT_EVENT_TYPES = {
+    1100: "USER_AUTH", 1101: "USER_ACCT", 1102: "USER_MGMT", 1103: "CRED_ACQ",
+    1104: "CRED_DISP", 1105: "USER_START", 1106: "USER_END", 1107: "USER_AVC",
+    1108: "USER_CHAUTHTOK", 1109: "USER_ERR", 1110: "CRED_REFR", 1111: "USYS_CONFIG",
+    1112: "USER_LOGIN", 1113: "USER_LOGOUT", 1114: "ADD_USER", 1115: "DEL_USER",
+    1116: "ADD_GROUP", 1117: "DEL_GROUP", 1118: "DAC_CHECK", 1119: "CHGRP_ID",
+    1122: "USER_SELINUX_ERR", 1123: "USER_CMD", 1124: "USER_TTY", 1125: "CHUSER_ID",
+    1126: "GRP_AUTH", 1127: "MAC_CHECK", 1128: "ACCT_LOCK", 1129: "ACCT_UNLOCK",
+    1135: "SERVICE_START", 1136: "SERVICE_STOP", 1300: "SYSCALL", 1302: "PATH",
+    1303: "IPC", 1304: "SOCKETCALL", 1305: "CONFIG_CHANGE", 1306: "SOCKADDR",
+    1307: "CWD", 1309: "EXECVE", 1312: "MQ_OPEN", 1313: "MQ_SENDRECV",
+    1314: "MQ_NOTIFY", 1315: "MQ_GETSETATTR", 1316: "KERNEL_OTHER", 1317: "FD_PAIR",
+    1318: "OBJ_PID", 1319: "TTY", 1320: "EOE", 1321: "BPRM_FCAPS", 1322: "CAPSET",
+    1323: "MMAP", 1324: "NETFILTER_PKT", 1325: "NETFILTER_CFG", 1326: "SECCOMP",
+    1327: "PROCTITLE", 1330: "KERN_MODULE", 1400: "AVC",
+}
+
 POSIX_AGENT_EVENT_RULES = {
     "linux": {
         ("linux/systemd journal", 1001): ("SSH sign-in succeeded", None, None),
@@ -719,6 +736,8 @@ POSIX_AGENT_EVENT_RULES = {
         ("linux/systemd journal", 1004): ("Privileged command invoked through sudo", None, None),
         ("linux/systemd journal", 1005): ("Sudo session opened", None, None),
         ("linux/systemd journal", 1006): ("Sudo session closed", None, None),
+        **{("linux/auditd", event_id): (f"Linux audit {event_type} record", None, None)
+           for event_id, event_type in LINUX_AUDIT_EVENT_TYPES.items()},
     },
     "macos": {
         ("macos/unified log", 1001): ("SSH sign-in succeeded", None, None),
@@ -1928,7 +1947,7 @@ def create_app():
                 "Security", "System", "Defender", "WindowsPowerShell",
                 "PowerShellOperational", "Firewall", "RdpLocal", "RdpRemote",
             },
-            "linux": {"systemd-journal", "auth-log"},
+            "linux": {"systemd-journal", "auth-log", "audit-log"},
             "macos": {"unified-log"},
         }.get(platform, set())
         if (not isinstance(warning_channels, list) or len(warning_channels) > 8
@@ -1957,7 +1976,10 @@ def create_app():
                 "microsoft-windows-terminalservices-remoteconnectionmanager/operational": "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
             }
             posix_channels = {
-                "linux": {"linux/systemd journal": "Linux/systemd journal"},
+                "linux": {
+                    "linux/systemd journal": "Linux/systemd journal",
+                    "linux/auditd": "Linux/auditd",
+                },
                 "macos": {"macos/unified log": "macOS/Unified Log"},
             }
             if platform == "windows":
