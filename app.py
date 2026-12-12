@@ -1634,27 +1634,17 @@ def create_app():
             row_parameters.append(platform)
         default_event_feed = not spl["filter_sql"] and spl["sort_column"] == "events.id" and spl["sort_direction"] == "DESC"
         sort_clause = f" ORDER BY {spl['sort_column']} {spl['sort_direction']}, events.id DESC LIMIT {spl['limit']}"
-        firewall_predicate = "events.channel = 'Security' AND events.event_id IN (4946, 4947, 4948, 4956, 5024, 5025, 5033, 5034, 5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159)"
-        authentication_predicate = "events.channel = 'Security' AND events.event_id IN (4624, 4625, 4634, 4647, 4648, 4672, 4740, 4767, 4768, 4769, 4771, 4776)"
-        feed_reserve = min(100, spl["limit"] // 5)
-
         def fetch_event_rows(select_fields, source_sql, parameters):
             filtered_source = source_sql + range_clause + filter_clause
             if default_event_feed:
-                # Reserve space for firewall and authentication events so high-
-                # volume process logs cannot crowd both out of the default feed.
+                # Balance the default feed by device, channel, and event ID.
+                # Frequent 4624 sign-ins (or 5156 allowed connections) must not
+                # crowd less frequent supported event types out of the table.
                 ranked_sql = (
                     "WITH ranked AS (SELECT " + select_fields + ", "
-                    + "CASE WHEN " + firewall_predicate + " THEN 1 WHEN " + authentication_predicate + " THEN 2 ELSE 0 END AS feed_category, "
-                    + "ROW_NUMBER() OVER (PARTITION BY CASE WHEN " + firewall_predicate + " THEN 1 WHEN " + authentication_predicate + " THEN 2 ELSE 0 END "
-                    + "ORDER BY events.id DESC) AS feed_rank " + filtered_source + ") "
-                    + "SELECT * FROM ranked WHERE "
-                    + f"(feed_category = 1 AND feed_rank <= {feed_reserve}) OR "
-                    + f"(feed_category = 2 AND feed_rank <= {feed_reserve}) OR "
-                    + f"(feed_category = 0 AND feed_rank <= {spl['limit']} - "
-                    + f"(SELECT COUNT(*) FROM ranked AS fw WHERE fw.feed_category = 1 AND fw.feed_rank <= {feed_reserve}) - "
-                    + f"(SELECT COUNT(*) FROM ranked AS auth WHERE auth.feed_category = 2 AND auth.feed_rank <= {feed_reserve})) "
-                    + f"ORDER BY feed_rank ASC, id DESC LIMIT {spl['limit']}"
+                    + "ROW_NUMBER() OVER (PARTITION BY events.agent_id, events.channel, events.event_id "
+                    + "ORDER BY events.id DESC) AS event_type_rank " + filtered_source + ") "
+                    + f"SELECT * FROM ranked ORDER BY event_type_rank ASC, id DESC LIMIT {spl['limit']}"
                 )
                 return db.execute(ranked_sql, parameters).fetchall()
             return db.execute(

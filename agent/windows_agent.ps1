@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.2.3'
+$AgentVersion = '1.2.4'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -151,29 +151,18 @@ function Save-AgentState {
     Move-Item -LiteralPath $temporaryPath -Destination $statePath -Force
 }
 
-function Get-SourceIp {
+function Get-EventDataFields {
     param([System.Diagnostics.Eventing.Reader.EventRecord]$Record)
+    $fields = @{}
     try {
         [xml]$eventXml = $Record.ToXml()
-        $ipNode = $eventXml.Event.EventData.Data | Where-Object { $_.GetAttribute('Name') -eq 'IpAddress' } | Select-Object -First 1
-        if ($ipNode) {
-            $value = ([string]$ipNode.InnerText).Trim()
-            if ($value -and $value -ne '-') { return $value }
+        foreach ($field in $eventXml.Event.EventData.Data) {
+            $name = $field.GetAttribute('Name')
+            if ($name) { $fields[$name] = ([string]$field.InnerText).Trim() }
         }
     }
     catch { }
-    return $null
-}
-
-function Get-EventField {
-    param([System.Diagnostics.Eventing.Reader.EventRecord]$Record, [string]$FieldName)
-    try {
-        [xml]$eventXml = $Record.ToXml()
-        $field = $eventXml.Event.EventData.Data | Where-Object { $_.GetAttribute('Name') -eq $FieldName } | Select-Object -First 1
-        if ($field) { return ([string]$field.InnerText).Trim() }
-    }
-    catch { }
-    return $null
+    return $fields
 }
 
 function Send-AgentBatch {
@@ -200,6 +189,7 @@ while ($true) {
     $batch = [System.Collections.Generic.List[object]]::new()
     $warningChannels = [System.Collections.Generic.List[string]]::new()
     $nextCursors = @{}
+    $backlogDetected = $false
     foreach ($channel in $channels) {
         $cursor = [long]$state.Cursors[$channel.Key]
         $nextCursors[$channel.Key] = $cursor
@@ -212,29 +202,33 @@ while ($true) {
             }) -join ''
             $filterXml = '<QueryList><Query Id="0">{0}</Query></QueryList>' -f $selects
             $records = @(Get-WinEvent -FilterXml $filterXml -MaxEvents 100 -Oldest -ErrorAction Stop)
+            if ($records.Count -ge 100) { $backlogDetected = $true }
             foreach ($record in $records) {
                 $networkEvent = $record.Id -in $firewallEventIds
-                $directionValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'Direction' } else { $null }
+                # Parse each record's XML once; busy firewall channels otherwise
+                # repeatedly serialize and parse the same event for every field.
+                $eventFields = Get-EventDataFields -Record $record
+                $directionValue = if ($networkEvent) { $eventFields['Direction'] } else { $null }
                 $direction = switch ($directionValue) {
                     '%%14592' { 'Inbound'; break }
                     '%%14593' { 'Outbound'; break }
                     default { $null }
                 }
-                $protocolValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'Protocol' } else { $null }
+                $protocolValue = if ($networkEvent) { $eventFields['Protocol'] } else { $null }
                 $sourcePortValue = if ($networkEvent) {
-                    Get-EventField -Record $record -FieldName 'SourcePort'
+                    $eventFields['SourcePort']
                 } elseif ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) {
-                    Get-EventField -Record $record -FieldName 'IpPort'
+                    $eventFields['IpPort']
                 } else { $null }
-                $destinationPortValue = if ($networkEvent) { Get-EventField -Record $record -FieldName 'DestPort' } else { $null }
+                $destinationPortValue = if ($networkEvent) { $eventFields['DestPort'] } else { $null }
                 $batch.Add(@{
                     channel = $channel.Name
                     event_id = [int]$record.Id
                     record_id = [string]$record.RecordId
                     event_time = $record.TimeCreated.ToUniversalTime().ToString('o')
-                    source_ip = if ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) { Get-SourceIp -Record $record } elseif ($networkEvent) { Get-EventField -Record $record -FieldName 'SourceAddress' } else { $null }
+                    source_ip = if ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) { $eventFields['IpAddress'] } elseif ($networkEvent) { $eventFields['SourceAddress'] } else { $null }
                     source_port = if ($sourcePortValue -match '^[1-9]\d{0,4}$' -and [int]$sourcePortValue -le 65535) { [int]$sourcePortValue } else { $null }
-                    destination_ip = if ($networkEvent) { Get-EventField -Record $record -FieldName 'DestAddress' } else { $null }
+                    destination_ip = if ($networkEvent) { $eventFields['DestAddress'] } else { $null }
                     destination_port = if ($networkEvent -and $destinationPortValue -match '^\d{1,5}$') { [int]$destinationPortValue } else { $null }
                     network_protocol = if ($networkEvent -and $protocolValue -match '^\d{1,3}$') { $protocolValue } else { $null }
                     network_direction = $direction
@@ -263,5 +257,10 @@ while ($true) {
     catch {
         Write-Warning "CyberShield could not be reached; event cursors were not advanced: $($_.Exception.Message)"
     }
-    Start-Sleep -Seconds $IntervalSeconds
+    if ($backlogDetected) {
+        # Drain a full batch promptly so high-volume 5156 traffic cannot leave
+        # authentication/account events waiting through repeated 15-second gaps.
+        Start-Sleep -Seconds 1
+    }
+    else { Start-Sleep -Seconds $IntervalSeconds }
 }

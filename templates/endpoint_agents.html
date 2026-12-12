@@ -61,14 +61,16 @@ auditpol /get /category:*</code></pre>
         <p>Kerberos events 4768, 4769, and 4771 are normally recorded on the domain controller that handles the authentication. A workstation agent only reads that workstation's own Security log. To collect those IDs, run the agent on an authorized domain controller.</p>
         <p>Firewall IDs include packet drops (5152–5153), app listen decisions (5154–5155), network connections (5156–5157), local port binds (5158–5159), and firewall rule/profile/service changes (4946–4948, 4956, 5024–5025, 5033–5034). Where Windows includes the fields, the agent sends IPs, ports, protocol, and direction. Allowed connection auditing (5156) can be very noisy; disable its success audit if it overwhelms the feed.</p>
         <p>Some event types require object-specific auditing (SACLs), domain-controller logs, or a supported Windows edition. Kerberos events 4768, 4769, and 4771 are normally recorded on the domain controller handling authentication. The agent does not invent events and does not backfill records that existed before collection began.</p>
-        <p><strong>Verify Windows recorded a new failed sign-in (4625)</strong></p>
-        <pre><code>Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625} -MaxEvents 1 | Select-Object TimeCreated, Id, RecordId</code></pre>
+        <p><strong>Verify which Security event types Windows recorded in the last hour</strong></p>
+        <pre><code>Get-WinEvent -FilterHashtable @{LogName='Security'; StartTime=(Get-Date).AddHours(-1)} -MaxEvents 500 -ErrorAction SilentlyContinue | Group-Object Id | Sort-Object {[int]$_.Name} | Select-Object Name, Count</code></pre>
+        <p>If an event ID is absent from this local list, Windows did not record it during that period; check the audit policy and perform a fresh action that generates that event. The agent cannot upload events Windows has not recorded.</p>
         <p>The collector does not backfill events from before it first starts. Enable the relevant audit policy, run a fresh test event while the agent is online, then refresh the dashboard and choose <strong>Windows agent logs</strong>.</p>
         <p>Then run the installer. When it prompts, click <strong>Copy token</strong> above and press Enter.</p>
         <pre><code>cd "$env:USERPROFILE\Downloads"
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 $agentFile = Get-ChildItem "$env:USERPROFILE\Downloads\cybershield-windows-agent*.ps1" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 &amp; $agentFile.FullName -InstallBackground</code></pre>
+        <p>To update an installed agent after a release, download the latest script and run the installer again. It replaces the background copy and keeps the saved event cursors.</p>
         <p><strong>Reconnect</strong></p><pre><code>&amp; "$env:LOCALAPPDATA\CyberShield\windows-agent.ps1" -StopBackground
 Start-Sleep -Seconds 2
 Start-ScheduledTask -TaskName CyberShieldWindowsAgent</code></pre>
