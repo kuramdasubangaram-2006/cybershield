@@ -1,5 +1,5 @@
 # CyberShield Windows event agent (foreground and background modes).
-# Collects a curated set of Windows Security, Firewall, and Defender event IDs.
+# Collects selected Security, System, Defender, PowerShell, Firewall, and RDP event IDs.
 # It never sends usernames or complete event messages and accepts no remote commands.
 
 [CmdletBinding()]
@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.2.4'
+$AgentVersion = '1.2.5'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -119,7 +119,7 @@ if (Test-Path -LiteralPath $statePath) {
     try {
         $loaded = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
         if ($loaded -and $loaded.Cursors) {
-            foreach ($key in @('Security', 'Defender')) {
+            foreach ($key in @('Security', 'System', 'Defender', 'WindowsPowerShell', 'PowerShellOperational', 'Firewall', 'RdpLocal', 'RdpRemote')) {
                 $savedCursor = $loaded.Cursors.$key
                 if ($null -ne $savedCursor) { $state.Cursors[$key] = [long]$savedCursor }
             }
@@ -129,20 +129,26 @@ if (Test-Path -LiteralPath $statePath) {
 }
 
 $securityEventIds = @(
-    1102, 4624, 4625, 4634, 4647, 4648, 4672, 4688, 4689,
+    1102, 4608, 4609, 4616, 4624, 4625, 4634, 4647, 4648, 4656, 4657, 4660, 4662, 4663, 4670, 4672, 4688, 4689,
     4697, 4698, 4699, 4700, 4701, 4702, 4719,
     4720, 4722, 4723, 4724, 4725, 4726, 4727, 4728,
-    4732, 4733, 4735, 4737, 4739, 4740, 4742, 4754, 4755, 4756,
-    4767, 4768, 4769, 4771, 4776, 4799, 4825,
-    4657, 4663,
+    4732, 4733, 4735, 4737, 4738, 4739, 4740, 4741, 4742, 4743, 4754, 4755, 4756,
+    4767, 4768, 4769, 4771, 4776, 4778, 4779, 4799, 4800, 4801, 4825,
     4946, 4947, 4948, 4956, 5024, 5025, 5033, 5034,
     5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159
 )
 $firewallEventIds = @(4946, 4947, 4948, 4956, 5024, 5025, 5033, 5034, 5152, 5153, 5154, 5155, 5156, 5157, 5158, 5159)
 $channels = @(
     @{ Name = 'Security'; Key = 'Security'; Ids = $securityEventIds },
-    @{ Name = 'Microsoft-Windows-Windows Defender/Operational'; Key = 'Defender'; Ids = @(1116, 1117) }
+    @{ Name = 'System'; Key = 'System'; Ids = @(41, 1074, 6005, 6006, 6008, 7034, 7036, 7040, 7045) },
+    @{ Name = 'Microsoft-Windows-Windows Defender/Operational'; Key = 'Defender'; Ids = @(1116, 1117, 1118, 1119, 5001, 5004, 5007, 5010, 5012) },
+    @{ Name = 'Windows PowerShell'; Key = 'WindowsPowerShell'; Ids = @(400, 403, 600, 800) },
+    @{ Name = 'Microsoft-Windows-PowerShell/Operational'; Key = 'PowerShellOperational'; Ids = @(4103, 4104, 4105, 4106) },
+    @{ Name = 'Microsoft-Windows-Windows Firewall With Advanced Security/Firewall'; Key = 'Firewall'; Ids = @(2004, 2005, 2006) },
+    @{ Name = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Key = 'RdpLocal'; Ids = @(21, 22, 23, 24, 25) },
+    @{ Name = 'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational'; Key = 'RdpRemote'; Ids = @(1149) }
 )
+$channelBatchLimit = 60
 $headers = @{ Authorization = "Bearer $agentToken" }
 
 function Save-AgentState {
@@ -201,13 +207,14 @@ while ($true) {
                 '<Select Path="{0}">*[System[(EventID={1}) and (EventRecordID &gt; {2})]]</Select>' -f $channel.Name, $_, $cursor
             }) -join ''
             $filterXml = '<QueryList><Query Id="0">{0}</Query></QueryList>' -f $selects
-            $records = @(Get-WinEvent -FilterXml $filterXml -MaxEvents 100 -Oldest -ErrorAction Stop)
-            if ($records.Count -ge 100) { $backlogDetected = $true }
+            $records = @(Get-WinEvent -FilterXml $filterXml -MaxEvents $channelBatchLimit -Oldest -ErrorAction Stop)
+            if ($records.Count -ge $channelBatchLimit) { $backlogDetected = $true }
             foreach ($record in $records) {
                 $networkEvent = $record.Id -in $firewallEventIds
-                # Parse each record's XML once; busy firewall channels otherwise
-                # repeatedly serialize and parse the same event for every field.
-                $eventFields = Get-EventDataFields -Record $record
+                # Parse fields only for records that can supply network metadata.
+                # PowerShell script-block content is never read into the payload.
+                $needsFields = $networkEvent -or $record.Id -in @(4624, 4625, 4768, 4769, 4771)
+                $eventFields = if ($needsFields) { Get-EventDataFields -Record $record } else { @{} }
                 $directionValue = if ($networkEvent) { $eventFields['Direction'] } else { $null }
                 $direction = switch ($directionValue) {
                     '%%14592' { 'Inbound'; break }
@@ -221,14 +228,18 @@ while ($true) {
                     $eventFields['IpPort']
                 } else { $null }
                 $destinationPortValue = if ($networkEvent) { $eventFields['DestPort'] } else { $null }
+                $sourceIpValue = if ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) { $eventFields['IpAddress'] } elseif ($networkEvent) { $eventFields['SourceAddress'] } else { $null }
+                if ($sourceIpValue -eq '-') { $sourceIpValue = $null }
+                $destinationIpValue = if ($networkEvent) { $eventFields['DestAddress'] } else { $null }
+                if ($destinationIpValue -eq '-') { $destinationIpValue = $null }
                 $batch.Add(@{
                     channel = $channel.Name
                     event_id = [int]$record.Id
                     record_id = [string]$record.RecordId
                     event_time = $record.TimeCreated.ToUniversalTime().ToString('o')
-                    source_ip = if ($record.Id -in @(4624, 4625, 4768, 4769, 4771)) { $eventFields['IpAddress'] } elseif ($networkEvent) { $eventFields['SourceAddress'] } else { $null }
+                    source_ip = $sourceIpValue
                     source_port = if ($sourcePortValue -match '^[1-9]\d{0,4}$' -and [int]$sourcePortValue -le 65535) { [int]$sourcePortValue } else { $null }
-                    destination_ip = if ($networkEvent) { $eventFields['DestAddress'] } else { $null }
+                    destination_ip = $destinationIpValue
                     destination_port = if ($networkEvent -and $destinationPortValue -match '^\d{1,5}$') { [int]$destinationPortValue } else { $null }
                     network_protocol = if ($networkEvent -and $protocolValue -match '^\d{1,3}$') { $protocolValue } else { $null }
                     network_direction = $direction

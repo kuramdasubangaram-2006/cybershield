@@ -601,6 +601,9 @@ def apply_file_virustotal_result(result, report):
 
 
 WINDOWS_AGENT_EVENT_RULES = {
+    ("security", 4608): ("Windows startup", None, None),
+    ("security", 4609): ("Windows shutdown", None, None),
+    ("security", 4616): ("Windows system time changed", None, None),
     ("security", 4624): ("Windows sign-in succeeded", None, None),
     ("security", 4625): ("Windows sign-in failed", None, None),
     ("security", 4634): ("Windows account logged off", None, None),
@@ -642,7 +645,18 @@ WINDOWS_AGENT_EVENT_RULES = {
     ("security", 4799): ("Windows local group membership enumerated", None, None),
     ("security", 4825): ("Windows account denied access to Remote Desktop", None, None),
     ("security", 4657): ("Windows registry value changed", None, None),
+    ("security", 4656): ("Windows object handle requested", None, None),
+    ("security", 4660): ("Windows object deleted", None, None),
+    ("security", 4662): ("Windows directory service object operation", None, None),
     ("security", 4663): ("Windows object access audited", None, None),
+    ("security", 4670): ("Windows object permissions changed", None, None),
+    ("security", 4738): ("Windows user account changed", None, None),
+    ("security", 4741): ("Windows computer account created", None, None),
+    ("security", 4743): ("Windows computer account deleted", None, None),
+    ("security", 4778): ("Windows session reconnected", None, None),
+    ("security", 4779): ("Windows session disconnected", None, None),
+    ("security", 4800): ("Windows workstation locked", None, None),
+    ("security", 4801): ("Windows workstation unlocked", None, None),
     ("security", 4946): ("Windows Firewall rule added", None, None),
     ("security", 4947): ("Windows Firewall rule changed", None, None),
     ("security", 4948): ("Windows Firewall rule deleted", None, None),
@@ -660,8 +674,41 @@ WINDOWS_AGENT_EVENT_RULES = {
     ("security", 5158): ("Windows Firewall allowed a local port bind", None, None),
     ("security", 5159): ("Windows Firewall blocked a local port bind", None, None),
     ("security", 1102): ("Windows Security audit log cleared", "High", "The Windows Security audit log was cleared. Review the device and account activity."),
+    ("system", 41): ("Windows restarted without a clean shutdown", None, None),
+    ("system", 1074): ("Windows shutdown or restart initiated", None, None),
+    ("system", 6005): ("Windows Event Log service started", None, None),
+    ("system", 6006): ("Windows Event Log service stopped", None, None),
+    ("system", 6008): ("Windows detected an unexpected shutdown", None, None),
+    ("system", 7034): ("Windows service terminated unexpectedly", None, None),
+    ("system", 7036): ("Windows service state changed", None, None),
+    ("system", 7040): ("Windows service startup type changed", None, None),
+    ("system", 7045): ("Windows service installed", None, None),
     ("microsoft-windows-windows defender/operational", 1116): ("Microsoft Defender threat detected", "High", "Microsoft Defender reported a threat on this device. Review the threat in Windows Security."),
     ("microsoft-windows-windows defender/operational", 1117): ("Microsoft Defender action recorded", None, None),
+    ("microsoft-windows-windows defender/operational", 1118): ("Microsoft Defender threat action failed", "High", "Defender reported that a threat remediation action failed. Review Windows Security and the original event."),
+    ("microsoft-windows-windows defender/operational", 1119): ("Microsoft Defender critical threat action failure", "Critical", "Defender reported a critical remediation failure. Review Windows Security and the original event immediately."),
+    ("microsoft-windows-windows defender/operational", 5001): ("Microsoft Defender real-time protection disabled", "High", "Review whether disabling real-time protection was authorized and restore the intended protection state."),
+    ("microsoft-windows-windows defender/operational", 5004): ("Microsoft Defender protection configuration changed", None, None),
+    ("microsoft-windows-windows defender/operational", 5007): ("Microsoft Defender configuration changed", "Medium", "Review the old and new Defender settings in Windows Event Viewer."),
+    ("microsoft-windows-windows defender/operational", 5010): ("Microsoft Defender antivirus scanning disabled", "High", "Review whether disabling antivirus scanning was authorized and restore the intended protection state."),
+    ("microsoft-windows-windows defender/operational", 5012): ("Microsoft Defender antispyware scanning disabled", "High", "Review whether disabling antispyware scanning was authorized and restore the intended protection state."),
+    ("windows powershell", 400): ("Windows PowerShell engine started", None, None),
+    ("windows powershell", 403): ("Windows PowerShell engine stopped", None, None),
+    ("windows powershell", 600): ("Windows PowerShell provider started", None, None),
+    ("windows powershell", 800): ("Windows PowerShell pipeline activity", None, None),
+    ("microsoft-windows-powershell/operational", 4103): ("PowerShell module logging event", None, None),
+    ("microsoft-windows-powershell/operational", 4104): ("PowerShell script block logging event", None, None),
+    ("microsoft-windows-powershell/operational", 4105): ("PowerShell script block started", None, None),
+    ("microsoft-windows-powershell/operational", 4106): ("PowerShell script block completed", None, None),
+    ("microsoft-windows-windows firewall with advanced security/firewall", 2004): ("Windows Firewall rule added", None, None),
+    ("microsoft-windows-windows firewall with advanced security/firewall", 2005): ("Windows Firewall rule modified", None, None),
+    ("microsoft-windows-windows firewall with advanced security/firewall", 2006): ("Windows Firewall rule deleted", None, None),
+    ("microsoft-windows-terminalservices-localsessionmanager/operational", 21): ("Remote Desktop session logon succeeded", None, None),
+    ("microsoft-windows-terminalservices-localsessionmanager/operational", 22): ("Remote Desktop shell started", None, None),
+    ("microsoft-windows-terminalservices-localsessionmanager/operational", 23): ("Remote Desktop session logged off", None, None),
+    ("microsoft-windows-terminalservices-localsessionmanager/operational", 24): ("Remote Desktop session disconnected", None, None),
+    ("microsoft-windows-terminalservices-localsessionmanager/operational", 25): ("Remote Desktop session reconnected", None, None),
+    ("microsoft-windows-terminalservices-remoteconnectionmanager/operational", 1149): ("Remote Desktop user authentication succeeded", None, None),
 }
 
 POSIX_AGENT_EVENT_RULES = {
@@ -1877,11 +1924,14 @@ def create_app():
         warning_channels = payload.get("warning_channels", []) if isinstance(payload, dict) else []
         platform = agent.get("platform", "windows") if hasattr(agent, "get") else agent["platform"]
         warning_allowlist = {
-            "windows": {"Security", "Defender"},
+            "windows": {
+                "Security", "System", "Defender", "WindowsPowerShell",
+                "PowerShellOperational", "Firewall", "RdpLocal", "RdpRemote",
+            },
             "linux": {"systemd-journal", "auth-log"},
             "macos": {"unified-log"},
         }.get(platform, set())
-        if (not isinstance(warning_channels, list) or len(warning_channels) > 2
+        if (not isinstance(warning_channels, list) or len(warning_channels) > 8
                 or any(value not in warning_allowlist for value in warning_channels)):
             return jsonify({"error": "Agent warning channel list is invalid."}), 400
         warning_channels = sorted(set(warning_channels))
@@ -1898,7 +1948,13 @@ def create_app():
             channel_key = channel.strip().casefold()
             windows_channels = {
                 "security": "Security",
+                "system": "System",
                 "microsoft-windows-windows defender/operational": "Microsoft-Windows-Windows Defender/Operational",
+                "windows powershell": "Windows PowerShell",
+                "microsoft-windows-powershell/operational": "Microsoft-Windows-PowerShell/Operational",
+                "microsoft-windows-windows firewall with advanced security/firewall": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall",
+                "microsoft-windows-terminalservices-localsessionmanager/operational": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+                "microsoft-windows-terminalservices-remoteconnectionmanager/operational": "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
             }
             posix_channels = {
                 "linux": {"linux/systemd journal": "Linux/systemd journal"},
