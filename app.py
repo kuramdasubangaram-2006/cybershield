@@ -1190,11 +1190,12 @@ def create_app():
                     "INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'admin') RETURNING id",
                     (email, password_hash),
                 )
+                user_id = cursor.fetchone()["id"]
                 record_admin_activity("Administrator account created", email, commit=False,
                                       actor={"email": email, "role": "admin"})
                 db.commit()
                 session.clear()
-                session["user_id"] = cursor.fetchone()["id"]
+                session["user_id"] = user_id
                 session["password_token"] = make_password_token(password_hash)
                 flash("Administrator account created successfully.", "success")
                 return redirect(url_for("dashboard"))
@@ -2232,8 +2233,8 @@ def create_app():
                                 (user["id"], "File Analyzer", result["target"], result["risk"],
                                  result["summary"], json.dumps(persisted_analysis_details(result), ensure_ascii=False)),
                             )
-                            db.commit()
                             result["scan_id"] = scan_cursor.fetchone()["id"]
+                            db.commit()
 
         return render_template("file_analyzer.html", page_title="File Analyzer", result=result), 429 if rate_limited else 200
 
@@ -2320,8 +2321,8 @@ def create_app():
                             (user["id"], result.get("module", "Log Analysis"), result["target"], result["risk"],
                              result["summary"], json.dumps(persisted_analysis_details(result), ensure_ascii=False)),
                         )
-                        db.commit()
                         result["scan_id"] = scan_cursor.fetchone()["id"]
+                        db.commit()
                     submitted_text = ""
 
         return render_template(
@@ -3091,8 +3092,8 @@ def run_scan_page(module, page_title, description, analyzer):
                             (user["id"], module, result["target"], result["risk"], result["summary"],
                              json.dumps(persisted_analysis_details(result), ensure_ascii=False)),
                         )
-                        db.commit()
                         result["scan_id"] = scan_cursor.fetchone()["id"]
+                        db.commit()
                     except Exception:
                         get_db().rollback()
                         current_app.logger.exception("Could not save scan result for module %s", module)
