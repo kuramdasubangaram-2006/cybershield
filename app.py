@@ -1595,7 +1595,16 @@ def create_app():
     @login_required
     def download_linux_agent():
         agent_path = Path(app.root_path) / "agent" / "linux_agent.py"
-        return send_file(agent_path, as_attachment=True, download_name="cybershield-linux-agent.py", mimetype="text/x-python")
+        response = send_file(
+            agent_path,
+            as_attachment=True,
+            download_name="cybershield-linux-agent.py",
+            mimetype="text/x-python",
+            max_age=0,
+        )
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
 
     @app.get("/account/agents/macos-agent.py")
     @login_required

@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -73,7 +73,15 @@ def secure_write(path, content, mode=0o600):
 
 def install():
     admin_required()
-    token = getpass.getpass("Paste the private device token (input is hidden): ").strip()
+    try:
+        existing_token = TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        existing_token = ""
+    prompt = (
+        "Paste the private device token (input is hidden; press Enter to reuse this device token): "
+        if existing_token else "Paste the private device token (input is hidden): "
+    )
+    token = getpass.getpass(prompt).strip() or existing_token
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         raise SystemExit("The device token format is invalid. Copy the full token from CyberShield and try again.")
     INSTALL_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
