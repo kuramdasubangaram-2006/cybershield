@@ -6,10 +6,10 @@
   <div class="agent-live-stats">
     <div><span>Devices online</span><strong data-agent-online>—</strong></div>
     <div><span>Devices connected</span><strong data-agent-count>—</strong></div>
-    <div><span>Alerts, last 24h</span><strong data-agent-alert-count>—</strong></div>
+    <a class="agent-alert-stat" href="{{ url_for('alerts_history') }}#agent-alerts"><span>Alerts, last 24h</span><strong data-agent-alert-count>—</strong><small>Click to view all alerts</small></a>
   </div>
   <section class="agent-latest-alert" data-agent-latest-alert data-state="empty" role="status" aria-live="polite">
-    <div class="agent-latest-alert-heading"><strong data-agent-alert-title>No alerts in the last 24 hours</strong><span data-agent-alert-level>—</span></div>
+    <div class="agent-latest-alert-heading"><strong data-agent-alert-title>No alerts in the last 24 hours</strong><a href="{{ url_for('alerts_history') }}#agent-alerts">View all alerts →</a><span data-agent-alert-level>—</span></div>
     <p data-agent-alert-text>New alerts appear here when an agent reports a configured suspicious event pattern.</p>
     <small data-agent-alert-meta></small>
     <small class="agent-latest-alert-rules">Rules: Defender threat (1116), Security audit log cleared (1102), 5 failed sign-ins from one IP in 5 minutes, or a successful sign-in from that IP after 5+ failures within 10 minutes.</small>

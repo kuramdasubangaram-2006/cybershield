@@ -2317,16 +2317,38 @@ def create_app():
     @login_required
     def alerts_history():
         user = get_current_user()
+        alert_age_clause = (
+            "events.created_at >= NOW() - INTERVAL '24 hours'"
+            if current_app.config.get("DATABASE_URL")
+            else "datetime(events.created_at) >= datetime('now', '-1 day')"
+        )
         if user["role"] == "admin":
-            scans = get_db().execute(
+            db = get_db()
+            scans = db.execute(
                 "SELECT scans.id, scans.module, scans.target, scans.risk, scans.summary, scans.created_at, users.email, "
                 "scans.user_hidden_at "
                 "FROM scans JOIN users ON users.id = scans.user_id ORDER BY scans.id DESC"
             ).fetchall()
+            endpoint_alerts = db.execute(
+                "SELECT events.event_id, events.event_name, events.alert_level, events.alert_text, events.source_ip, "
+                "events.event_time, agents.name AS agent_name, agents.platform, users.email AS account_email "
+                "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
+                "JOIN users ON users.id = agents.user_id WHERE agents.revoked_at IS NULL AND events.alert_level IS NOT NULL "
+                "AND " + alert_age_clause + " ORDER BY events.created_at DESC, events.id DESC"
+            ).fetchall()
         else:
-            scans = get_db().execute(
+            db = get_db()
+            scans = db.execute(
                 "SELECT id, module, target, risk, summary, created_at "
                 "FROM scans WHERE user_id = ? AND user_hidden_at IS NULL ORDER BY id DESC",
+                (user["id"],),
+            ).fetchall()
+            endpoint_alerts = db.execute(
+                "SELECT events.event_id, events.event_name, events.alert_level, events.alert_text, events.source_ip, "
+                "events.event_time, agents.name AS agent_name, agents.platform "
+                "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
+                "WHERE agents.user_id = ? AND agents.revoked_at IS NULL AND events.alert_level IS NOT NULL AND "
+                + alert_age_clause + " ORDER BY events.created_at DESC, events.id DESC",
                 (user["id"],),
             ).fetchall()
         review_items = [scan for scan in scans if risk_level(scan["risk"]) in {"Low", "Medium", "High", "Critical"}]
@@ -2335,6 +2357,7 @@ def create_app():
             page_title="Alerts & History",
             scans=scans,
             review_items=review_items,
+            endpoint_alerts=endpoint_alerts,
             admin_view=user["role"] == "admin",
         )
 
@@ -3003,7 +3026,12 @@ def ist_datetime(value):
     if not value:
         return ""
     if isinstance(value, str):
-        timestamp = datetime.strptime(value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        try:
+            timestamp = datetime.strptime(value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
     else:
         timestamp = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     return timestamp.astimezone(INDIA_TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")

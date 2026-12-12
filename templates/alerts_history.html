@@ -5,6 +5,17 @@
     <span class="panel-tag">{{ scans|length }} RECORDS</span>
   </section>
 
+  <section class="content-panel" id="agent-alerts">
+    <div class="panel-heading"><div><h3>Agent alerts · Last 24 hours</h3><p>All current endpoint alerts from Windows, Linux, and macOS agents. Times are shown in India Standard Time.</p></div><span class="risk-pill risk-high">{{ endpoint_alerts|length }} ALERTS</span></div>
+    {% if endpoint_alerts %}
+      <div class="table-responsive"><table class="data-table"><thead><tr>{% if admin_view %}<th>Account</th>{% endif %}<th>Device</th><th>Platform</th><th>Event</th><th>Severity</th><th>Source IP</th><th>Details</th><th>Time (IST)</th></tr></thead><tbody>
+        {% for alert in endpoint_alerts %}<tr>{% if admin_view %}<td>{{ alert.account_email }}</td>{% endif %}<td>{{ alert.agent_name }}</td><td>{{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(alert.platform, 'Unknown') }}</td><td>{{ alert.event_name }} · ID {{ alert.event_id }}</td><td><span class="risk-pill risk-{{ alert.alert_level|risk_level|lower }}">{{ alert.alert_level|risk_level }}</span></td><td>{{ alert.source_ip or 'Not present' }}</td><td>{{ alert.alert_text or 'Review this event on the reporting device.' }}</td><td>{{ alert.event_time|ist_datetime }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    {% else %}
+      <div class="empty-state"><strong>No agent alerts in the last 24 hours</strong><p>New alerts from connected endpoint agents will appear here automatically.</p></div>
+    {% endif %}
+  </section>
+
   <section class="content-panel">
     <div class="panel-heading"><div><h3>Items for review</h3><p>Scans marked Low, Medium, High, or Critical by local checks or imported source scanners.</p></div><span class="risk-pill risk-low">{{ review_items|length }} ITEMS</span></div>
     {% if review_items %}
