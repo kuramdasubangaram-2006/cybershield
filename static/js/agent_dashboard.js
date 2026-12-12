@@ -1,4 +1,69 @@
 document.addEventListener("DOMContentLoaded", () => {
+  const linuxEventMeaning = {
+    1001: "An SSH login was accepted. Check that the source address and time are expected.",
+    1002: "An SSH login attempt was rejected. Repeated failures from one source can indicate password guessing.",
+    1003: "A sudo privilege-elevation attempt failed authentication. Repeated failures may indicate credential guessing.",
+    1004: "A command was run through sudo with elevated privileges. Command text is intentionally not collected.",
+    1005: "A privileged sudo session opened. This does not show which commands were run.",
+    1006: "A privileged sudo session closed.",
+    1100: "Audit recorded a user authentication event; inspect the local audit record for its result.",
+    1101: "Audit recorded account validation during an authentication flow.",
+    1102: "Audit recorded a user-account management action.",
+    1103: "Audit recorded credentials being acquired for a session or operation.",
+    1104: "Audit recorded credentials being disposed of.",
+    1105: "Audit recorded a user session starting.",
+    1106: "Audit recorded a user session ending.",
+    1107: "Audit recorded a user access-control event.",
+    1108: "Audit recorded a password or authentication-token change.",
+    1109: "Audit recorded an error related to a user operation.",
+    1110: "Audit recorded credentials being refreshed.",
+    1111: "Audit recorded a user-space system configuration change.",
+    1112: "Audit recorded a user login event.",
+    1113: "Audit recorded a user logout event.",
+    1114: "Audit recorded creation of a user account.",
+    1115: "Audit recorded deletion of a user account.",
+    1116: "Audit recorded creation of a group.",
+    1117: "Audit recorded deletion of a group.",
+    1118: "Audit recorded a discretionary access-control check.",
+    1119: "Audit recorded a group identity change.",
+    1122: "Audit recorded a user-related SELinux access-control error.",
+    1123: "Audit recorded a user command event; command contents are intentionally not collected.",
+    1124: "Audit recorded a terminal input event; entered text is intentionally not collected.",
+    1125: "Audit recorded a user identity change.",
+    1126: "Audit recorded group authentication activity.",
+    1127: "Audit recorded a mandatory access-control check.",
+    1128: "Audit recorded an account lock event.",
+    1129: "Audit recorded an account unlock event.",
+    1135: "Audit recorded a service starting.",
+    1136: "Audit recorded a service stopping.",
+    1300: "Audit recorded a system-call event. It may be one part of a compound audit event.",
+    1302: "Audit recorded a filesystem path associated with an audited operation.",
+    1303: "Audit recorded inter-process communication activity.",
+    1304: "Audit recorded a socket-related system-call event.",
+    1305: "Audit recorded an audit configuration change.",
+    1306: "Audit recorded socket address information for an audited operation.",
+    1307: "Audit recorded the working directory associated with an audited operation.",
+    1309: "Audit recorded program execution metadata; command contents are not uploaded.",
+    1312: "Audit recorded a POSIX message-queue open operation.",
+    1313: "Audit recorded POSIX message-queue send or receive activity.",
+    1314: "Audit recorded a POSIX message-queue notification operation.",
+    1315: "Audit recorded a POSIX message-queue attribute operation.",
+    1316: "Audit recorded another kernel audit event.",
+    1317: "Audit recorded a file-descriptor pair operation.",
+    1318: "Audit recorded a process or task identity reference.",
+    1319: "Audit recorded terminal-related activity.",
+    1320: "Audit marked the end of a compound audit event; it is not a separate action by itself.",
+    1321: "Audit recorded executable file capabilities.",
+    1322: "Audit recorded a process capability change.",
+    1323: "Audit recorded a memory-mapping operation.",
+    1324: "Audit recorded a netfilter packet event.",
+    1325: "Audit recorded a network-filter configuration event.",
+    1326: "Audit recorded a seccomp security event.",
+    1327: "Audit recorded process-title metadata; command contents are not uploaded.",
+    1330: "Audit recorded a kernel-module event.",
+    1400: "Audit recorded an access-control (AVC) event, commonly associated with SELinux policy decisions."
+  };
+
   const panel = document.querySelector("[data-agent-dashboard]");
   if (!panel) return;
 
@@ -117,10 +182,15 @@ document.addEventListener("DOMContentLoaded", () => {
       const baseDetail = alertLevel === "Info" && !event.alert_text
         ? "No alert rule matched; displayed as Info. This is not a safety verdict."
         : (event.alert_text || "Review this event in the source operating system logs.");
+      const explanation = String(event.platform || "").toLowerCase() === "linux"
+        ? linuxEventMeaning[event.event_id]
+        : "";
       const linkedDetail = linkedNetwork
         ? ` Related firewall evidence: event ${linkedNetwork.event_id} (${linkedNetwork.event_name}), record ${linkedNetwork.record_id}. Matched by device, source IP, source port, and a 30-second time window; correlated values are shown in the network columns.`
         : "";
-      detailText.textContent = `${baseDetail}${linkedDetail}`;
+      detailText.textContent = explanation
+        ? `${explanation}${event.alert_text ? ` Review: ${event.alert_text}` : " This event alone is not a threat verdict."}${linkedDetail}`
+        : `${baseDetail}${linkedDetail}`;
       details.append(summary, detailText);
       detailsCell.append(details);
       return row;
