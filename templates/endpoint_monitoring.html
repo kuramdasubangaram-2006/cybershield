@@ -15,6 +15,11 @@
     <small class="agent-latest-alert-rules">Rules: Defender threat (1116), Security audit log cleared (1102), 5 failed sign-ins from one IP in 5 minutes, or a successful sign-in from that IP after 5+ failures within 10 minutes.</small>
   </section>
   <div class="agent-live-status" data-agent-status role="status">Connecting to agent event feed…</div>
+  <section class="agent-device-health" aria-labelledby="agent-device-health-title">
+    <div class="agent-device-health-heading"><div><h4 id="agent-device-health-title">Agent status &amp; event freshness</h4><p>Last check-in shows agent connectivity. Event freshness reflects the latest configured event received.</p></div><span data-agent-health-summary>Loading device status…</span></div>
+    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Connection</th><th>Last check-in</th><th>Last event</th><th>Event freshness</th></tr></thead><tbody data-agent-devices><tr><td colspan="6">Loading device status…</td></tr></tbody></table></div>
+    <p class="agent-health-note">No recent matching events can be normal when the device is idle. This is a freshness indicator, not proof that event collection has failed.</p>
+  </section>
   <nav class="agent-log-platform-tabs" aria-label="Filter agent logs by platform" data-agent-platform-tabs>
     <button type="button" class="active" data-agent-platform="all" aria-pressed="true">All agent logs</button>
     <button type="button" data-agent-platform="windows" aria-pressed="false">Windows agent logs</button>
@@ -42,4 +47,4 @@
   </div>
   <p class="scanner-privacy-note">ATT&amp;CK entries are evidence-based candidate mappings for supported event patterns, not confirmed adversary behavior. Unmapped events stay unmapped. These agent events are not a full antivirus or network-wide verdict.</p>
 </section>
-<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='linux-event-explanations-1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='agent-freshness-1') }}" defer></script>

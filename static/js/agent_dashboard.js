@@ -68,6 +68,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!panel) return;
 
   const status = panel.querySelector("[data-agent-status]");
+  const devicesBody = panel.querySelector("[data-agent-devices]");
+  const healthSummary = panel.querySelector("[data-agent-health-summary]");
   const eventsBody = panel.querySelector("[data-agent-events]");
   const onlineValue = panel.querySelector("[data-agent-online]");
   const connectedValue = panel.querySelector("[data-agent-count]");
@@ -130,6 +132,36 @@ document.addEventListener("DOMContentLoaded", () => {
     latestAlertText.textContent = alert.alert_text || "Review this event on the reporting device.";
     const techniqueIds = Array.isArray(alert.mitre_attack) ? alert.mitre_attack.map((item) => item.id).join(", ") : "";
     latestAlertMeta.textContent = `${alert.agent_name} · Source IP ${alert.source_ip} · ${displayTime(alert.event_time)}${techniqueIds ? ` · MITRE ATT&CK candidate: ${techniqueIds}` : ""}`;
+  };
+
+  const renderDeviceHealth = (devices) => {
+    devicesBody.replaceChildren();
+    if (!devices.length) {
+      const row = document.createElement("tr");
+      const message = cell(row, "No active agents for this platform.");
+      message.colSpan = 6;
+      devicesBody.append(row);
+      healthSummary.textContent = "No active devices";
+      return;
+    }
+    let staleCount = 0;
+    devices.forEach((device) => {
+      const row = document.createElement("tr");
+      cell(row, device.name);
+      cell(row, device.platform);
+      const connection = cell(row, device.online ? "Online" : (device.last_seen_at ? "Offline" : "Not connected yet"));
+      connection.className = device.online ? "agent-health-good" : "agent-health-warning";
+      cell(row, device.last_seen_at ? displayTime(device.last_seen_at) : "Not received");
+      cell(row, device.last_event_at ? displayTime(device.last_event_at) : "No events received");
+      const freshness = cell(row, device.event_freshness);
+      freshness.className = device.event_freshness_state === "recent" ? "agent-health-good" : "agent-health-warning";
+      if (device.event_freshness_state !== "recent") staleCount += 1;
+      devicesBody.append(row);
+    });
+    healthSummary.textContent = staleCount
+      ? `${staleCount} device(s) without an event in the last 15 minutes`
+      : "All devices reported an event within 15 minutes";
+    healthSummary.dataset.state = staleCount ? "warning" : "good";
   };
 
   const renderEvents = (events, displayFields) => {
@@ -302,6 +334,7 @@ document.addEventListener("DOMContentLoaded", () => {
       connectedValue.textContent = data.connected;
       alertValue.textContent = data.alerts_24h;
       renderLatestAlert(data.latest_alert);
+      renderDeviceHealth(Array.isArray(data.devices) ? data.devices : []);
       renderCharts(Array.isArray(data.events) ? data.events : []);
       if (Array.isArray(data.stats)) renderStats(data.stats, data.stats_field);
       else renderEvents(Array.isArray(data.events) ? data.events : [], data.display_fields);

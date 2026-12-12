@@ -1991,11 +1991,57 @@ def create_app():
                     latest_alert_row["event_name"], latest_alert_row["alert_text"],
                 ),
             }
+        device_scope = ["agents.revoked_at IS NULL"]
+        device_parameters = []
+        if user["role"] != "admin":
+            device_scope.append("agents.user_id = ?")
+            device_parameters.append(user["id"])
+        if platform != "all":
+            device_scope.append("agents.platform = ?")
+            device_parameters.append(platform)
+        device_rows = db.execute(
+            "SELECT agents.id, agents.name, agents.platform, agents.last_seen_at, "
+            "(SELECT MAX(events.event_time) FROM endpoint_events AS events "
+            "WHERE events.agent_id = agents.id) AS last_event_at "
+            "FROM endpoint_agents AS agents WHERE " + " AND ".join(device_scope)
+            + " ORDER BY agents.name, agents.id",
+            tuple(device_parameters),
+        ).fetchall()
+        devices = []
+        for device in device_rows:
+            last_event_at = device["last_event_at"]
+            freshness_state = "waiting"
+            freshness_label = "Waiting for first event"
+            if last_event_at:
+                try:
+                    event_age = now - parse_utc_datetime(last_event_at)
+                    if timedelta(0) <= event_age <= timedelta(minutes=15):
+                        freshness_state = "recent"
+                        freshness_label = "Recent · within 15 min"
+                    elif event_age < timedelta(0):
+                        freshness_state = "warning"
+                        freshness_label = "Event time is ahead of server clock"
+                    else:
+                        freshness_state = "stale"
+                        freshness_label = "No event in 15+ min"
+                except (TypeError, ValueError, OverflowError):
+                    freshness_state = "warning"
+                    freshness_label = "Event time unavailable"
+            devices.append({
+                "name": device["name"],
+                "platform": {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(device["platform"], "Unknown"),
+                "online": _agent_is_online(device["last_seen_at"], now),
+                "last_seen_at": str(device["last_seen_at"]) if device["last_seen_at"] else None,
+                "last_event_at": str(last_event_at) if last_event_at else None,
+                "event_freshness": freshness_label,
+                "event_freshness_state": freshness_state,
+            })
         return jsonify({
             "connected": len(agents),
             "online": sum(_agent_is_online(agent["last_seen_at"], now) for agent in agents),
             "alerts_24h": alert_count,
             "latest_alert": latest_alert,
+            "devices": devices,
             "events": recent,
             "stats": stats_rows,
             "stats_field": spl["stats_by"][0] if spl["stats_by"] else None,

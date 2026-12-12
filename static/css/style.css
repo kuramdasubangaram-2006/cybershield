@@ -1999,6 +1999,15 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .agent-live-status { margin: 0 0 12px; padding: 9px 11px; border: 1px solid rgba(255, 184, 77, .28); border-radius: 8px; background: rgba(124, 77, 31, .17); color: #ffdda7; font-size: .82rem; }
 .agent-live-status.agent-feed-online { border-color: rgba(57, 217, 172, .32); background: rgba(20, 113, 88, .16); color: #9bf3d7; }
 .agent-live-status.agent-feed-warning { border-color: rgba(255, 128, 113, .35); background: rgba(131, 43, 55, .19); color: #ffc1b8; }
+.agent-device-health { margin: 14px 0 18px; padding: 14px; border: 1px solid rgba(83, 159, 226, .22); border-radius: 11px; background: rgba(8, 23, 43, .48); }
+.agent-device-health-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.agent-device-health-heading h4 { margin: 0; color: #83dcff; font-size: .98rem; }
+.agent-device-health-heading p, .agent-health-note { margin: 5px 0 0; color: #a9c4e6; font-size: .78rem; }
+.agent-device-health-heading > span { color: #9bf3d7; font-size: .78rem; font-weight: 700; }
+.agent-device-health-heading > span[data-state="warning"] { color: #ffd18a; }
+.agent-health-good { color: #9bf3d7 !important; font-weight: 700; }
+.agent-health-warning { color: #ffd18a !important; font-weight: 700; }
+.agent-health-note { line-height: 1.5; }
 .agent-severity { display: inline-block; width: fit-content; padding: 3px 8px; border: 1px solid rgba(141, 165, 197, .25); border-radius: 999px; background: rgba(118, 140, 174, .14); color: #d4deed; font-size: .72rem; font-weight: 750; }
 .agent-severity-high { border-color: rgba(255, 95, 122, .36); background: rgba(255, 75, 103, .15); color: #ffafbd; }
 .agent-severity-medium { border-color: rgba(255, 184, 77, .34); background: rgba(255, 184, 77, .14); color: #ffda9c; }
