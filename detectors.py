@@ -1043,6 +1043,7 @@ def analyze_logs(value):
             "cvss_base_calculated": f"{computed_cvss31:.1f}" if computed_cvss31 is not None else "Not calculated",
             "cvss_severity": calculated_cvss_severity or "Not assigned",
             "cvss_note": cvss_note,
+            "mitre_attack_ids": [],
             "matched_rule": bool(
                 failure_pattern.search(line) or success_pattern.search(line)
                 or patterns["privileged_events"].search(line)
@@ -1061,6 +1062,7 @@ def analyze_logs(value):
     repeated_failure_sources = {source: events for source, events in failure_sources.items() if len(events) >= 2}
     rapid_failure_sources = set()
     burst_failure_sources = set()
+    burst_failure_line_numbers = set()
     for source, events in failure_sources.items():
         timed = sorted((ts, line_number) for line_number, ts in events if ts is not None)
         for start_index, (start_time, _) in enumerate(timed):
@@ -1075,9 +1077,11 @@ def analyze_logs(value):
                 rapid_failure_sources.add(source)
             if window_count >= 5:
                 burst_failure_sources.add(source)
+                burst_failure_line_numbers.update(line_number for _, line_number in timed[start_index:end_index])
                 break
 
     failures_then_success = set()
+    sources_with_five_failures_then_success = set()
     for source in set(failure_sources) & set(success_sources):
         failures = failure_sources[source]
         successes = success_sources[source]
@@ -1088,6 +1092,52 @@ def analyze_logs(value):
             for failure_line, failure_time in failures
         ):
             failures_then_success.add(source)
+        timed_failures = [event_time for _, event_time in failures if event_time is not None]
+        for success_line, success_time in successes:
+            if success_time is None:
+                continue
+            failures_before_success = [
+                failure_time for failure_time in timed_failures
+                if timedelta(0) <= success_time - failure_time <= timedelta(minutes=10)
+            ]
+            if len(failures_before_success) >= 5:
+                sources_with_five_failures_then_success.add(source)
+                break
+
+    original_lines_by_number = dict(numbered_lines)
+    windows_event_ids = {1102: "T1685.005", 4698: "T1053.005", 4697: "T1543.003", 7045: "T1543.003"}
+    for event in log_events:
+        line = original_lines_by_number.get(event["line"], "")
+        source_ip = event["source_ip"]
+        try:
+            event_id_number = int(event["event_id"])
+        except (TypeError, ValueError):
+            event_id_number = None
+        is_windows_log = bool(re.search(
+            r"(?i)\bwindows\b|winlog\.|microsoft-windows|security auditing|<eventid\b|"
+            r"<channel>security</channel>|\b(?:log[_ .]?source|channel)\s*[=:]\s*security\b",
+            line,
+        ))
+        technique_ids = []
+        if (
+            event["line"] in burst_failure_line_numbers
+            and source_ip != "Not present"
+            and re.search(r"(?i)\b(?:failed|failure|invalid user|logon failure|login failed|4625)\b", line)
+        ):
+            technique_ids.append("T1110.001")
+        if (
+            source_ip in sources_with_five_failures_then_success
+            and re.search(r"(?i)\b(?:accepted password|accepted publickey|login successful|user authenticated|session opened|successful login|login succeeded|4624)\b", line)
+        ):
+            technique_ids.append("T1078")
+        if is_windows_log and event_id_number in windows_event_ids:
+            technique_ids.append(windows_event_ids[event_id_number])
+        if (
+            re.search(r"(?i)\bsudo(?:\[\d+\])?:\s*", line)
+            and not re.search(r"(?i)\b(?:authentication failure|incorrect password|failed password|authentication failed)\b", line)
+        ):
+            technique_ids.append("T1548.003")
+        event["mitre_attack_ids"] = list(dict.fromkeys(technique_ids))
 
     reported_vulnerability_events = [
         event for event in log_events
@@ -1259,6 +1309,7 @@ def analyze_logs(value):
             "Common password, token, cookie, authorization, and secret fields are redacted. "
             "The report uses CVE identifiers and CVSS scores, vectors, and severity values found in the submitted logs. CVSS v3.1 Base is calculated only from a complete vector present in the input; CVSS v4 and unscored CVE IDs are recorded without inventing a score. "
             "CVE validity, affected products, and supplied scanner evidence are not independently verified. "
+            "MITRE ATT&CK mappings are conservative candidates shown only for recognized event IDs or explicit same-source/time-window patterns; an unmapped event has no assigned technique, and a candidate does not confirm adversary behavior. "
             "No scanner plugin scan, external CVE lookup, or live threat-intelligence query was performed."
         ),
     }

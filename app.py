@@ -819,6 +819,37 @@ def mitre_attack_mappings(platform, event_id, event_name="", alert_text=""):
             for technique_id in dict.fromkeys(technique_ids)]
 
 
+MITRE_LOG_EVIDENCE = {
+    "T1110.001": "At least five authentication failures from the same parsed source occurred within five minutes.",
+    "T1078": "At least five failures from the same parsed source preceded this successful authentication within ten minutes.",
+    "T1685.005": "The supplied Windows Security log identifies Event ID 1102 (audit log cleared).",
+    "T1053.005": "The supplied Windows Security log identifies Event ID 4698 (scheduled task created).",
+    "T1543.003": "The supplied Windows log identifies Event ID 4697 or 7045 (service installed).",
+    "T1548.003": "The supplied log records a sudo command invocation.",
+}
+
+
+def enrich_log_mitre_attack(result):
+    """Attach conservative ATT&CK candidates derived from parsed log evidence."""
+    mapped_count = 0
+    for event in result.get("log_events", []):
+        technique_ids = event.pop("mitre_attack_ids", [])
+        event["mitre_attack"] = [
+            dict(
+                MITRE_ATTACK_TECHNIQUES[technique_id],
+                id=technique_id,
+                evidence=MITRE_LOG_EVIDENCE[technique_id],
+            )
+            for technique_id in technique_ids
+            if technique_id in MITRE_ATTACK_TECHNIQUES and technique_id in MITRE_LOG_EVIDENCE
+        ]
+        mapped_count += len(event["mitre_attack"])
+    result["mitre_attack_mapping_count"] = mapped_count
+    if mapped_count:
+        result["summary"] += f" MITRE ATT&CK candidate mappings: {mapped_count}."
+    return result
+
+
 def _parse_agent_time(value):
     if not isinstance(value, str) or len(value) > 48:
         raise ValueError("Invalid event timestamp.")
@@ -2462,6 +2493,8 @@ def create_app():
             elif scan_submitted:
                 try:
                     result = analyze_nessus_report(nessus_content) if nessus_content is not None else analyze_logs(submitted_text)
+                    if nessus_content is None:
+                        result = enrich_log_mitre_attack(result)
                 except ValueError as error:
                     nessus_content = None
                     flash(str(error), "error")

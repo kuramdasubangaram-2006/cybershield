@@ -102,6 +102,22 @@
         {% if chart.total > 0 %}<div class="indicator-block log-summary-chart-row"><div><h4>Log severity</h4><p>Severity labels are grouped as Info, Low, Medium, High, or Critical. Missing or unmapped labels appear as Info; this is separate from CVSS.</p><ul class="severity-legend">{% for severity, count in details.log_severity_counts.items() %}<li><span class="severity-swatch severity-swatch-{{ severity|lower }}"></span>{{ severity }} <strong>{{ count }}</strong></li>{% endfor %}</ul></div><div class="severity-donut" role="img" aria-label="Severity distribution across {{ chart.total }} log records" style="background: conic-gradient({% for severity, count in details.log_severity_counts.items() if count %}{% set end = chart.start + (count * 100 / chart.total) %}var(--severity-{{ severity|lower }}) {{ chart.start|round(2) }}% {{ end|round(2) }}%{% if not loop.last %}, {% endif %}{% set chart.start = end %}{% endfor %})"><span>{{ chart.total }}<small>records</small></span></div></div>{% endif %}
       {% endif %}
       {% if details.recommendations %}<div class="indicator-block mitigation-guidance"><h4>Mitigation</h4><ul class="detail-list">{% for item in details.recommendations %}<li>{{ item }}</li>{% endfor %}</ul><div class="report-source-links"><a href="https://nvd.nist.gov/vuln/" target="_blank" rel="noopener noreferrer">NIST NVD</a><a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">CISA KEV catalog</a></div></div>{% endif %}
+      {% if details.log_events %}
+        {% set mapped_events = details.log_events|selectattr('mitre_attack')|list %}
+        {% if mapped_events %}
+          <div class="indicator-block">
+            <h4>MITRE ATT&amp;CK candidate mappings</h4>
+            <p>Mappings are based on specific event IDs or correlated log evidence. They are investigation leads, not confirmation of adversary behavior.</p>
+            <div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Line</th><th>Event</th><th>Technique</th><th>Tactic</th><th>Evidence</th></tr></thead><tbody>
+              {% for event in mapped_events %}{% for mapping in event.mitre_attack %}<tr>
+                <td>{{ event.line }}</td><td>{{ event.event }}</td>
+                <td><a href="{{ mapping.url }}" target="_blank" rel="noopener noreferrer">{{ mapping.id }} · {{ mapping.name }}</a></td>
+                <td>{{ mapping.tactic }}</td><td>{{ mapping.evidence }}</td>
+              </tr>{% endfor %}{% endfor %}
+            </tbody></table></div>
+          </div>
+        {% endif %}
+      {% endif %}
       <details class="report-more"><summary>View parsed records ({{ details.log_events|length }})</summary>
         <p>Fields below are extracted from the supplied text; absent values remain unassigned. Scroll horizontally for all columns.</p>
         <div class="table-responsive"><table class="table table-sm align-middle log-events-table">
