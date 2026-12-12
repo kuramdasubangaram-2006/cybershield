@@ -89,9 +89,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const severityTotal = panel.querySelector("[data-severity-total]");
   const severityLegend = panel.querySelector("[data-severity-legend]");
   const volumeChart = panel.querySelector("[data-volume-chart]");
-  const cvssStatus = panel.querySelector("[data-cvss-report-status]");
-  const cvssReportLink = panel.querySelector("[data-cvss-report-link]");
-  const cvssCounts = panel.querySelectorAll("[data-cvss-count]");
   const platformTabs = panel.querySelector("[data-agent-platform-tabs]");
   const platformCaption = panel.querySelector("[data-agent-platform-caption]");
   let selectedPlatform = "all";
@@ -292,24 +289,6 @@ document.addEventListener("DOMContentLoaded", () => {
     volumeChart.innerHTML = `<div class="agent-volume-bars">${bars}</div><div class="agent-volume-axis"><span>Earlier</span><span>Now</span></div><small class="agent-chart-note">${total ? `Using ${total} matching event(s) returned by the selected filter; feed shows up to 500.` : "No matching event timestamps to chart."}</small>`;
   };
 
-  const renderCvssSummary = (summary) => {
-    const labels = ["Critical", "High", "Medium", "Low", "Unscored"];
-    if (!summary || !summary.counts) {
-      cvssCounts.forEach((item) => { item.textContent = "—"; });
-      cvssStatus.textContent = "No imported vulnerability scanner report is available. No scan has been inferred from agent logs.";
-      cvssReportLink.href = new URL("/tools/logs", window.location.origin).href;
-      cvssReportLink.textContent = "Import a vulnerability scanner report →";
-      return;
-    }
-    cvssCounts.forEach((item) => {
-      item.textContent = String(summary.counts[item.dataset.cvssCount] ?? 0);
-    });
-    const reportWhen = displayTime(summary.report_time);
-    cvssStatus.textContent = `${summary.scored_count} of ${summary.finding_count} imported findings had a numeric CVSS score. Source: ${summary.report_target} · ${reportWhen}. Scores are from the uploaded report.`;
-    cvssReportLink.href = summary.report_url;
-    cvssReportLink.textContent = "Open latest scanner report →";
-  };
-
   const refresh = async () => {
     try {
       const url = new URL(panel.dataset.apiUrl, window.location.href);
@@ -323,7 +302,6 @@ document.addEventListener("DOMContentLoaded", () => {
       connectedValue.textContent = data.connected;
       alertValue.textContent = data.alerts_24h;
       renderLatestAlert(data.latest_alert);
-      renderCvssSummary(data.cvss_summary);
       renderCharts(Array.isArray(data.events) ? data.events : []);
       if (Array.isArray(data.stats)) renderStats(data.stats, data.stats_field);
       else renderEvents(Array.isArray(data.events) ? data.events : [], data.display_fields);

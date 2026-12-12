@@ -25,19 +25,6 @@
   <div class="agent-chart-grid" data-agent-charts>
     <section class="agent-chart-card"><h4>Event severity</h4><p>Based on the matching events shown below.</p><div class="agent-donut-row"><div class="agent-donut" data-severity-donut role="img" aria-label="Event severity distribution"><span data-severity-total>0</span></div><ul class="agent-chart-legend" data-severity-legend></ul></div></section>
     <section class="agent-chart-card"><h4>Event volume</h4><p>Events over the selected time range.</p><div class="agent-volume-chart" data-volume-chart role="img" aria-label="Endpoint agent event volume chart"></div></section>
-    <section class="agent-chart-card agent-cvss-card" data-cvss-summary>
-      <h4>CVSS findings from scanner report</h4>
-      <p>Endpoint event logs do not provide CVEs or CVSS scores. This summary uses the latest vulnerability scanner report imported to your account.</p>
-      <div class="agent-cvss-bands" role="group" aria-label="CVSS severity counts from the latest imported scanner report">
-        <div><span>Critical</span><i></i><strong data-cvss-count="Critical">—</strong></div>
-        <div><span>High</span><i></i><strong data-cvss-count="High">—</strong></div>
-        <div><span>Medium</span><i></i><strong data-cvss-count="Medium">—</strong></div>
-        <div><span>Low</span><i></i><strong data-cvss-count="Low">—</strong></div>
-        <div><span>Unscored</span><i></i><strong data-cvss-count="Unscored">—</strong></div>
-      </div>
-      <small class="agent-chart-note" data-cvss-report-status>Checking for an imported scanner report…</small>
-      <a data-cvss-report-link href="{{ url_for('analyze_log_text') }}">Import a vulnerability scanner report →</a>
-    </section>
   </div>
   <form class="agent-filter-form" data-agent-filter-form>
     <label for="agent-spl-filter">SPL-style log filter</label>
