@@ -2631,8 +2631,9 @@ def create_app():
             conditions.append("agents.platform = ?")
             parameters.append(platform_filter)
         event_rows = db.execute(
-            "SELECT events.id, events.event_id, events.event_name, events.channel, events.alert_level, "
-            "events.alert_text, events.source_ip, events.event_time, events.created_at, "
+            "SELECT events.id, events.source_ref, events.event_id, events.event_name, events.channel, events.alert_level, "
+            "events.alert_text, events.source_ip, events.source_port, events.destination_ip, events.destination_port, "
+            "events.network_protocol, events.network_direction, events.event_time, events.created_at, "
             "agents.id AS agent_id, agents.name AS agent_name, agents.platform, "
             "users.email AS account_email FROM endpoint_events AS events "
             "JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
@@ -2652,6 +2653,7 @@ def create_app():
             severity = row["alert_level"] or "Info"
             detection = dict(row) | {
                 "severity": severity,
+                "record_id": str(row["source_ref"]).rsplit(":", 1)[-1],
                 "mitre_attack": mappings,
                 "basis": "Configured alert rule" if has_alert else "ATT&CK candidate mapping",
             }
@@ -2675,6 +2677,8 @@ def create_app():
             alert_count=sum(bool(item["alert_level"]) for item in detections),
             affected_devices=len({item["agent_id"] for item in detections}),
             technique_count=sum(len(item["mitre_attack"]) for item in detections),
+            severity_counts={level: sum(item["severity"] == level for item in detections)
+                             for level in ("Critical", "High", "Medium", "Low", "Info")},
             platform_filter=platform_filter,
             severity_filter=severity_filter,
             search=search,

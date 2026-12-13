@@ -12,6 +12,16 @@
     <div class="content-panel"><span>ATT&amp;CK mappings</span><strong>{{ technique_count }}</strong><small>Candidate mappings to validate</small></div>
   </section>
 
+  <section class="content-panel investigation-severity" aria-label="Severity breakdown of displayed candidates">
+    <div class="panel-heading"><div><h3>Severity breakdown</h3><p>Based on configured alert levels; ATT&amp;CK-only candidates remain Info.</p></div></div>
+    <div class="investigation-severity-grid">
+      {% for level, count in severity_counts.items() %}
+        {% set share = ((count / total_detections * 100)|round(1)) if total_detections else 0 %}
+        <div class="investigation-severity-item severity-{{ level|lower }}"><div><span>{{ level }}</span><strong>{{ count }}</strong></div><span class="investigation-severity-track"><span style="width: {{ share }}%"></span></span></div>
+      {% endfor %}
+    </div>
+  </section>
+
   <section class="content-panel investigation-panel">
     <div class="panel-heading"><div><h3>Detection queue · Last 24 hours</h3><p>Events are included only when a configured alert rule applies or a supported ATT&amp;CK candidate is mapped. Newest received events appear first.</p></div><span class="panel-tag">{{ detections|length }} MATCHES</span></div>
     <form class="investigation-filters" method="get" action="{{ url_for('endpoint_investigation') }}">
@@ -22,16 +32,17 @@
       {% if platform_filter != 'all' or severity_filter != 'All' or search %}<a class="clear-history-button" href="{{ url_for('endpoint_investigation') }}">Clear</a>{% endif %}
     </form>
     {% if detections %}
-      <div class="table-responsive"><table class="data-table investigation-table"><thead><tr>{% if admin_view %}<th>Account</th>{% endif %}<th>Device</th><th>Platform</th><th>Event</th><th>Severity</th><th>Detection basis</th><th>ATT&amp;CK candidate</th><th>Source IP</th><th>Evidence / next check</th><th>Received (IST)</th></tr></thead><tbody>
+      <div class="table-responsive"><table class="data-table investigation-table"><thead><tr>{% if admin_view %}<th>Account</th>{% endif %}<th>Device</th><th>Platform</th><th>Event</th><th>Severity</th><th>Detection basis</th><th>ATT&amp;CK candidate</th><th>Source</th><th>Network context</th><th>Evidence / next check</th><th>Record / event time</th><th>Received (IST)</th></tr></thead><tbody>
       {% for item in detections %}<tr>
         {% if admin_view %}<td>{{ item.account_email }}</td>{% endif %}
         <td>{{ item.agent_name }}</td><td>{{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(item.platform, 'Unknown') }}</td>
         <td>{{ item.event_name }}<br><small>{{ item.channel }} · ID {{ item.event_id }}</small></td>
         <td><span class="risk-pill risk-{{ item.severity|lower }}">{{ item.severity }}</span></td><td>{{ item.basis }}</td>
         <td>{% for mapping in item.mitre_attack %}<a href="{{ mapping.url }}" target="_blank" rel="noopener noreferrer">{{ mapping.id }} · {{ mapping.name }}</a>{% if not loop.last %}<br>{% endif %}{% else %}No mapped technique{% endfor %}</td>
-        <td>{{ item.source_ip or 'Not present' }}</td>
+        <td>{{ item.source_ip or 'Not present' }}{% if item.source_port is not none %}:{{ item.source_port }}{% endif %}</td>
+        <td>{{ item.destination_ip or 'Not present' }}{% if item.destination_port is not none %}:{{ item.destination_port }}{% endif %}<br><small>{{ item.network_protocol or 'Protocol not present' }}{% if item.network_direction %} · {{ item.network_direction }}{% endif %}</small></td>
         <td>{{ item.alert_text or 'Validate the source event and surrounding device activity.' }}{% if item.mitre_attack %}<details class="investigation-evidence"><summary>Mapping evidence</summary>{% for mapping in item.mitre_attack %}<p>{{ mapping.evidence }}</p>{% endfor %}</details>{% endif %}</td>
-        <td>{{ item.created_at|ist_datetime }}</td>
+        <td><code>{{ item.record_id }}</code><br><small>{{ item.event_time|ist_datetime }}</small></td><td>{{ item.created_at|ist_datetime }}</td>
       </tr>{% endfor %}
       </tbody></table></div>
     {% else %}

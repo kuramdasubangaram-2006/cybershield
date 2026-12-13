@@ -328,6 +328,9 @@ class FlaskWorkflowTests(unittest.TestCase):
             json={"agent_version": "test", "events": [{
                 "channel": "Security", "event_id": 4698, "record_id": "148",
                 "event_time": "2026-12-13T10:00:00Z",
+                "source_ip": "198.51.100.25", "source_port": 5522,
+                "destination_ip": "203.0.113.20", "destination_port": 445,
+                "network_protocol": "6", "network_direction": "Inbound",
             }]},
         )
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
@@ -336,6 +339,11 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.assertIn(b"Windows scheduled task created", page.data)
         self.assertIn(b"T1053.005", page.data)
         self.assertIn(b"Configured alert rule", page.data)
+        self.assertIn(b"198.51.100.25:5522", page.data)
+        self.assertIn(b"203.0.113.20:445", page.data)
+        self.assertIn(b"TCP", page.data)
+        self.assertIn(b"Record / event time", page.data)
+        self.assertIn(b"Severity breakdown", page.data)
         empty_filter = self.client.get("/tools/logs/investigation?severity=Critical")
         self.assertEqual(empty_filter.status_code, 200)
         self.assertIn(b"No matching detection candidates", empty_filter.data)

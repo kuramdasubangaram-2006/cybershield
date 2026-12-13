@@ -2018,6 +2018,19 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .investigation-metrics span { color: #a9c4e6; font-size: .8rem; }
 .investigation-metrics strong { color: #83eaff; font-size: 1.6rem; line-height: 1.1; }
 .investigation-metrics small { color: #b4c8de; font-size: .74rem; line-height: 1.45; }
+.investigation-severity { margin: 0 0 14px; }
+.investigation-severity .panel-heading { margin-bottom: 8px; }
+.investigation-severity-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.investigation-severity-item { display: grid; gap: 7px; min-width: 0; }
+.investigation-severity-item > div { display: flex; justify-content: space-between; gap: 8px; color: #c8dcf1; font-size: .78rem; }
+.investigation-severity-item strong { color: #f1f7ff; }
+.investigation-severity-track { display: block; height: 7px; overflow: hidden; border-radius: 99px; background: rgba(120, 154, 190, .16); }
+.investigation-severity-track > span { display: block; height: 100%; border-radius: inherit; background: #65d8ff; }
+.severity-critical .investigation-severity-track > span { background: #ff587c; }
+.severity-high .investigation-severity-track > span { background: #ff9a64; }
+.severity-medium .investigation-severity-track > span { background: #ffc45c; }
+.severity-low .investigation-severity-track > span { background: #6dbaff; }
+.severity-info .investigation-severity-track > span { background: #3ed6b0; }
 .investigation-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 0 0 14px; }
 .investigation-filters label { display: grid; gap: 5px; min-width: 140px; color: #a9c4e6; font-size: .78rem; }
 .investigation-filters .investigation-search { flex: 1 1 260px; }
@@ -2025,8 +2038,8 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .investigation-evidence { margin-top: 6px; color: #9fdfff; }
 .investigation-evidence summary { cursor: pointer; font-size: .78rem; }
 .investigation-evidence p { margin: 5px 0 0; color: #bdd1e8; font-size: .76rem; }
-@media (max-width: 860px) { .investigation-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 480px) { .investigation-metrics { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .investigation-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .investigation-severity-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .investigation-metrics, .investigation-severity-grid { grid-template-columns: 1fr; } }
 .agent-severity { display: inline-block; width: fit-content; padding: 3px 8px; border: 1px solid rgba(141, 165, 197, .25); border-radius: 999px; background: rgba(118, 140, 174, .14); color: #d4deed; font-size: .72rem; font-weight: 750; }
 .agent-severity-high { border-color: rgba(255, 95, 122, .36); background: rgba(255, 75, 103, .15); color: #ffafbd; }
 .agent-severity-medium { border-color: rgba(255, 184, 77, .34); background: rgba(255, 184, 77, .14); color: #ffda9c; }
