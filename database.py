@@ -136,6 +136,14 @@ def init_db(app):
                 UNIQUE(agent_id, source_ref)
             );
 
+            CREATE TABLE IF NOT EXISTS endpoint_investigation_cases (
+                event_id INTEGER PRIMARY KEY REFERENCES endpoint_events(id) ON DELETE CASCADE,
+                status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'investigating', 'resolved')),
+                analyst_notes TEXT NOT NULL DEFAULT '',
+                updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE INDEX IF NOT EXISTS endpoint_agents_user_idx
                 ON endpoint_agents(user_id, revoked_at);
             CREATE INDEX IF NOT EXISTS endpoint_events_agent_created_idx

@@ -2038,6 +2038,16 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .investigation-evidence { margin-top: 6px; color: #9fdfff; }
 .investigation-evidence summary { cursor: pointer; font-size: .78rem; }
 .investigation-evidence p { margin: 5px 0 0; color: #bdd1e8; font-size: .76rem; }
+.investigation-case-status { display: inline-flex; padding: 3px 8px; border: 1px solid rgba(255, 196, 92, .36); border-radius: 999px; background: rgba(255, 196, 92, .1); color: #ffe0a0; font-size: .72rem; font-weight: 750; white-space: nowrap; }
+.investigation-case-status.case-investigating { border-color: rgba(101, 216, 255, .42); background: rgba(101, 216, 255, .1); color: #a8eaff; }
+.investigation-case-status.case-resolved { border-color: rgba(62, 214, 176, .42); background: rgba(62, 214, 176, .1); color: #a7f1db; }
+.investigation-case-note { max-width: 230px; margin: 5px 0; color: #c7d9ee; font-size: .76rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.investigation-case-editor { margin-top: 7px; }
+.investigation-case-editor summary { color: #83eaff; cursor: pointer; font-size: .76rem; font-weight: 700; }
+.investigation-case-editor form { display: grid; gap: 8px; min-width: 240px; max-width: 340px; margin-top: 8px; }
+.investigation-case-editor label { display: grid; gap: 4px; color: #b9d2ed; font-size: .75rem; }
+.investigation-case-editor textarea { resize: vertical; }
+.investigation-case-editor button { justify-self: start; }
 @media (max-width: 860px) { .investigation-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .investigation-severity-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .investigation-metrics, .investigation-severity-grid { grid-template-columns: 1fr; } }
 .agent-severity { display: inline-block; width: fit-content; padding: 3px 8px; border: 1px solid rgba(141, 165, 197, .25); border-radius: 999px; background: rgba(118, 140, 174, .14); color: #d4deed; font-size: .72rem; font-weight: 750; }

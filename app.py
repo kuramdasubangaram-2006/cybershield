@@ -2634,9 +2634,11 @@ def create_app():
             "SELECT events.id, events.source_ref, events.event_id, events.event_name, events.channel, events.alert_level, "
             "events.alert_text, events.source_ip, events.source_port, events.destination_ip, events.destination_port, "
             "events.network_protocol, events.network_direction, events.event_time, events.created_at, "
+            "cases.status AS case_status, cases.analyst_notes, cases.updated_at AS case_updated_at, "
             "agents.id AS agent_id, agents.name AS agent_name, agents.platform, "
             "users.email AS account_email FROM endpoint_events AS events "
             "JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
+            "LEFT JOIN endpoint_investigation_cases AS cases ON cases.event_id = events.id "
             "JOIN users ON users.id = agents.user_id WHERE " + " AND ".join(conditions)
             + " ORDER BY events.created_at DESC, events.id DESC LIMIT 1000",
             tuple(parameters),
@@ -2685,6 +2687,50 @@ def create_app():
             result_limit_reached=len(event_rows) == 1000,
             admin_view=user["role"] == "admin",
         )
+
+    @app.post("/tools/logs/investigation/<int:event_id>/case")
+    @login_required
+    def save_endpoint_investigation_case(event_id):
+        if not validate_csrf():
+            abort(400)
+        user = get_current_user()
+        db = get_db()
+        event_scope = ["events.id = ?", "agents.revoked_at IS NULL"]
+        event_parameters = [event_id]
+        if user["role"] != "admin":
+            event_scope.append("agents.user_id = ?")
+            event_parameters.append(user["id"])
+        source_event = db.execute(
+            "SELECT events.id FROM endpoint_events AS events "
+            "JOIN endpoint_agents AS agents ON agents.id = events.agent_id WHERE "
+            + " AND ".join(event_scope),
+            tuple(event_parameters),
+        ).fetchone()
+        if source_event is None:
+            abort(404)
+
+        status = request.form.get("status", "").strip().lower()
+        notes = request.form.get("analyst_notes", "").strip()
+        if status not in {"open", "investigating", "resolved"}:
+            abort(400, "Choose Open, Investigating, or Resolved.")
+        if len(notes) > 2000 or any(ord(char) < 32 and char not in "\n\r\t" for char in notes):
+            abort(400, "Notes must be 2,000 characters or fewer and contain no control characters.")
+        db.execute(
+            "INSERT INTO endpoint_investigation_cases (event_id, status, analyst_notes, updated_by, updated_at) "
+            "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(event_id) DO UPDATE SET "
+            "status = excluded.status, analyst_notes = excluded.analyst_notes, "
+            "updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP",
+            (event_id, status, notes, user["id"]),
+        )
+        db.commit()
+        flash("Investigation case updated.", "success")
+        platform_filter = request.form.get("platform", "all")
+        severity_filter = request.form.get("severity", "all")
+        search = request.form.get("q", "")[:120]
+        return redirect(url_for(
+            "endpoint_investigation", platform=platform_filter,
+            severity=severity_filter, q=search,
+        ))
 
     @app.post("/history/clear")
     @login_required

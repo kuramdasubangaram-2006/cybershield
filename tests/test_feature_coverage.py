@@ -228,7 +228,7 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.client = self.app.test_client()
         with self.app.app_context():
             db = app_module.get_db()
-            for table in ("endpoint_events", "endpoint_agents", "scans", "scan_rate_limits", "admin_activity", "users"):
+            for table in ("endpoint_investigation_cases", "endpoint_events", "endpoint_agents", "scans", "scan_rate_limits", "admin_activity", "users"):
                 db.execute(f"DELETE FROM {table}")
             cursor = db.execute(
                 "INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'admin') RETURNING id",
@@ -344,9 +344,49 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.assertIn(b"TCP", page.data)
         self.assertIn(b"Record / event time", page.data)
         self.assertIn(b"Severity breakdown", page.data)
+        with self.app.app_context():
+            event_id = app_module.get_db().execute(
+                "SELECT id FROM endpoint_events WHERE source_ref = ?", ("security:148",)
+            ).fetchone()["id"]
+        case_csrf = self.csrf("/tools/logs/investigation?platform=windows")
+        saved = self.client.post(f"/tools/logs/investigation/{event_id}/case", data={
+            "csrf_token": case_csrf, "status": "investigating", "analyst_notes": "Confirmed with the device owner.",
+            "platform": "windows", "severity": "all",
+        })
+        self.assertEqual(saved.status_code, 302)
+        updated = self.client.get("/tools/logs/investigation?platform=windows")
+        self.assertIn(b"Investigating", updated.data)
+        self.assertIn(b"Confirmed with the device owner.", updated.data)
+        saved_again = self.client.post(f"/tools/logs/investigation/{event_id}/case", data={
+            "csrf_token": case_csrf, "status": "resolved", "analyst_notes": "Reviewed; no action needed.",
+            "platform": "windows", "severity": "all",
+        })
+        self.assertEqual(saved_again.status_code, 302)
+        with self.app.app_context():
+            case = app_module.get_db().execute(
+                "SELECT status, analyst_notes FROM endpoint_investigation_cases WHERE event_id = ?", (event_id,)
+            ).fetchone()
+        self.assertEqual(case["status"], "resolved")
+        self.assertEqual(case["analyst_notes"], "Reviewed; no action needed.")
+        invalid_status = self.client.post(f"/tools/logs/investigation/{event_id}/case", data={
+            "csrf_token": case_csrf, "status": "dismissed", "analyst_notes": "",
+        })
+        self.assertEqual(invalid_status.status_code, 400)
+        oversized_notes = self.client.post(f"/tools/logs/investigation/{event_id}/case", data={
+            "csrf_token": case_csrf, "status": "resolved", "analyst_notes": "x" * 2001,
+        })
+        self.assertEqual(oversized_notes.status_code, 400)
         empty_filter = self.client.get("/tools/logs/investigation?severity=Critical")
         self.assertEqual(empty_filter.status_code, 200)
         self.assertIn(b"No matching detection candidates", empty_filter.data)
+        with self.app.app_context():
+            db = app_module.get_db()
+            db.execute("DELETE FROM endpoint_events WHERE id = ?", (event_id,))
+            db.commit()
+            expired_case = db.execute(
+                "SELECT event_id FROM endpoint_investigation_cases WHERE event_id = ?", (event_id,)
+            ).fetchone()
+        self.assertIsNone(expired_case)
 
     def test_endpoint_investigation_limits_user_to_owned_devices(self):
         password_hash = app_module.generate_password_hash("other-user-test-password")
@@ -369,6 +409,19 @@ class FlaskWorkflowTests(unittest.TestCase):
                 (owned_agent_id, "security:owned-1", "2026-12-13T10:00:00+00:00", "Security", 1102,
                  "Windows Security audit log cleared", "High", "Review the source device."),
             )
+            foreign_agent_id = db.execute(
+                "INSERT INTO endpoint_agents (user_id, name, platform, token_hash) VALUES (?, ?, ?, ?) RETURNING id",
+                (self.user_id, "Admin-only investigation device", "windows", hashlib.sha256(b"admin-only-token").hexdigest()),
+            ).fetchone()["id"]
+            db.execute(
+                "INSERT INTO endpoint_events (agent_id, source_ref, event_time, channel, event_id, event_name, alert_level, alert_text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (foreign_agent_id, "security:admin-only", "2026-12-13T10:00:00+00:00", "Security", 1102,
+                 "Windows Security audit log cleared", "High", "Admin-only event."),
+            )
+            foreign_event_id = db.execute(
+                "SELECT id FROM endpoint_events WHERE source_ref = ?", ("security:admin-only",)
+            ).fetchone()["id"]
             db.commit()
             password_token = app_module.make_password_token(password_hash)
         user_client = self.app.test_client()
@@ -379,6 +432,11 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"Owned investigation device", page.data)
         self.assertNotIn(b"Investigation fixture", page.data)
+        user_csrf = re.search(rb'name="csrf_token"\s+value="([^"]+)"', page.data).group(1).decode()
+        unauthorized = user_client.post(f"/tools/logs/investigation/{foreign_event_id}/case", data={
+            "csrf_token": user_csrf, "status": "resolved", "analyst_notes": "Should not save.",
+        })
+        self.assertEqual(unauthorized.status_code, 404)
 
     def test_url_scan_missing_vendor_result_regression(self):
         token = self.csrf("/tools/url")
