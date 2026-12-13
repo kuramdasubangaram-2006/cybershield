@@ -91,10 +91,10 @@
       {% endif %}
       {% if result.log_events %}
         {% set mapped_events = result.log_events|selectattr('mitre_attack')|list %}
-        {% if mapped_events %}
-          <div class="indicator-block">
-            <h4>MITRE ATT&amp;CK candidate mappings</h4>
-            <p>Mappings are based on specific event IDs or correlated log evidence. They are investigation leads, not confirmation of adversary behavior.</p>
+        <div class="indicator-block">
+          <h4>MITRE ATT&amp;CK candidate mappings</h4>
+          <p>Mappings use recognized event IDs or correlated log evidence. They are investigation leads, not confirmation of adversary behavior.</p>
+          {% if mapped_events %}
             <div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Line</th><th>Event</th><th>Technique</th><th>Tactic</th><th>Evidence</th></tr></thead><tbody>
               {% for event in mapped_events %}{% for mapping in event.mitre_attack %}<tr>
                 <td>{{ event.line }}</td><td>{{ event.event }}</td>
@@ -102,8 +102,10 @@
                 <td>{{ mapping.tactic }}</td><td>{{ mapping.evidence }}</td>
               </tr>{% endfor %}{% endfor %}
             </tbody></table></div>
-          </div>
-        {% endif %}
+          {% else %}
+            <p class="report-muted">No supported ATT&amp;CK evidence was identified in these logs. This is not a safe verdict; the current rules map only specific event IDs and explicit behavior patterns. Older saved reports may need to be reanalyzed.</p>
+          {% endif %}
+        </div>
       {% endif %}
       {% if result.log_events %}
         <div class="indicator-block">
