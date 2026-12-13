@@ -2011,7 +2011,8 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .agent-source-coverage-list { min-width: 260px; margin: 0; padding-left: 18px; color: #c8def7; font-size: .78rem; line-height: 1.55; }
 .agent-source-coverage-list li + li { margin-top: 3px; }
 .agent-health-note { line-height: 1.5; }
-.side-sub-link { margin: -5px 0 4px 18px; min-height: 34px; padding-top: 7px; padding-bottom: 7px; border-left: 1px solid rgba(109, 200, 246, .28); font-size: .84rem; }
+.investigation-action { gap: 9px; border-color: rgba(94, 221, 255, .72); background: linear-gradient(110deg, rgba(74, 80, 255, .48), rgba(0, 196, 224, .3)); color: #effcff; box-shadow: 0 0 18px rgba(43, 167, 255, .15), inset 0 0 16px rgba(58, 201, 255, .08); font-weight: 750; }
+.investigation-action:hover, .investigation-action:focus-visible { border-color: #9af1ff; background: linear-gradient(110deg, rgba(91, 91, 255, .72), rgba(0, 206, 230, .5)); color: #fff; box-shadow: 0 0 24px rgba(43, 198, 255, .32); transform: translateY(-1px); }
 .investigation-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .investigation-metrics .content-panel { display: grid; gap: 6px; margin: 0; padding: 15px 17px; }
 .investigation-metrics span { color: #a9c4e6; font-size: .8rem; }

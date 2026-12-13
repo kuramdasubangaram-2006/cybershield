@@ -33,7 +33,6 @@
           <a class="side-link {% if request.endpoint == 'scan_url' %}active{% endif %}" href="{{ url_for('scan_url') }}"><span>↗</span> URL Scanner</a>
           <a class="side-link {% if request.endpoint == 'analyze_uploaded_file' %}active{% endif %}" href="{{ url_for('analyze_uploaded_file') }}"><span>▤</span> File Analyzer</a>
           <a class="side-link {% if request.endpoint == 'analyze_log_text' %}active{% endif %}" href="{{ url_for('analyze_log_text') }}"><span>≋</span> Log Analysis</a>
-          {% if current_user %}<a class="side-link side-sub-link {% if request.endpoint == 'endpoint_investigation' %}active{% endif %}" href="{{ url_for('endpoint_investigation') }}"><span>⌕</span> Detection &amp; Investigation</a>{% endif %}
           {% if current_user %}
             <a class="side-link {% if request.endpoint in ['agent_dashboard', 'agent_dashboard_data'] %}active{% endif %}" href="{{ url_for('agent_dashboard') }}"><span>▥</span> Agent dashboard</a>
             <a class="side-link {% if request.endpoint == 'manage_agents' %}active{% endif %}" href="{{ url_for('manage_agents') }}"><span>⌁</span> Agents</a>

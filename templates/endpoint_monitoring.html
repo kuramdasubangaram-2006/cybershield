@@ -1,7 +1,7 @@
 <section class="content-panel endpoint-monitor-panel" data-agent-dashboard data-api-url="{{ url_for('agent_dashboard_data') }}">
   <div class="panel-heading">
     <div><h3>Live agent monitoring</h3><p>Real events reported by connected Windows, Linux, and macOS agents. Updates every 15 seconds; no sample events are shown.</p></div>
-    <div class="agent-report-actions"><a class="primary-link" href="{{ url_for('endpoint_investigation') }}">Investigate detections <span aria-hidden="true">→</span></a><a class="primary-link" href="{{ url_for('download_agent_event_report') }}">Download 7-day PDF</a><a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a></div>
+    <div class="agent-report-actions"><a class="primary-link investigation-action" href="{{ url_for('endpoint_investigation') }}"><span aria-hidden="true">⌕</span> Investigate detections <span aria-hidden="true">→</span></a><a class="primary-link" href="{{ url_for('download_agent_event_report') }}">Download 7-day PDF</a><a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a></div>
   </div>
   <div class="agent-live-stats">
     <div><span>Devices online</span><strong data-agent-online>—</strong></div>
