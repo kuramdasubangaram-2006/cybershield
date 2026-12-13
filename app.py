@@ -2541,17 +2541,23 @@ def create_app():
             if event["alert_level"]:
                 alerts_created += 1
 
-        # Keep a rolling event window per device. New records replace the
-        # oldest saved records once the device reaches the storage limit.
-        db.execute(
-            "DELETE FROM endpoint_events WHERE id IN ("
-            "SELECT id FROM ("
-            "SELECT id, ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS event_rank "
-            "FROM endpoint_events WHERE agent_id = ?"
-            ") AS ranked_events WHERE event_rank > ?"
-            ")",
-            (agent["id"], 2000),
-        )
+        # Keep the device event feed bounded by evicting only its oldest Info
+        # rows when it exceeds capacity. Alert-level events remain until normal
+        # 24-hour retention removes them, even if that means exceeding the cap.
+        event_count = db.execute(
+            "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ?",
+            (agent["id"],),
+        ).fetchone()["count"]
+        overflow = max(0, event_count - 2000)
+        if overflow:
+            db.execute(
+                "DELETE FROM endpoint_events WHERE id IN ("
+                "SELECT id FROM endpoint_events WHERE agent_id = ? "
+                "AND COALESCE(alert_level, 'Info') = 'Info' "
+                "ORDER BY created_at ASC, id ASC LIMIT ?"
+                ")",
+                (agent["id"], overflow),
+            )
 
         desired_policy = _effective_domain_policy(db, agent["id"])
         policy_ack = payload.get("policy_ack")
