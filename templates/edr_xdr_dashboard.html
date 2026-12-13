@@ -8,15 +8,7 @@
     </div>
     <div class="agent-report-actions">
       <a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a>
-      <a class="primary-link" href="{{ url_for('endpoint_investigation') }}">Open detection queue <span aria-hidden="true">→</span></a>
     </div>
-  </section>
-
-  <section class="investigation-metrics" aria-label="Endpoint overview">
-    <div class="content-panel"><span>Managed devices</span><strong>{{ agents|length }}</strong><small>Active, non-revoked agents</small></div>
-    <div class="content-panel"><span>Devices online</span><strong>{{ online_count }}</strong><small>Recent agent check-ins</small></div>
-    <div class="content-panel"><span>Detection candidates</span><strong>{{ signal_count }}</strong><small>Last 24 hours; configured rules or ATT&amp;CK candidates</small></div>
-    <div class="content-panel"><span>High / Critical</span><strong>{{ severity_counts['High'] + severity_counts['Critical'] }}</strong><small>Alert levels reported by endpoint rules</small></div>
   </section>
 
   <section class="content-panel investigation-panel">
@@ -60,30 +52,7 @@
   </section>
 
   <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>Recent detection candidates</h3><p>Signals are included only when a configured endpoint alert rule or supported ATT&amp;CK candidate matches.</p></div><span class="panel-tag">LAST 24 HOURS</span></div>
-    {% if signals %}
-      <div class="table-responsive"><table class="data-table">
-        <thead><tr><th>Device</th><th>Platform</th><th>Event</th><th>Severity</th><th>ATT&amp;CK candidate</th><th>Source</th><th>Destination</th></tr></thead>
-        <tbody>{% for item in signals %}
-          <tr>
-            <td>{{ item.agent_name }}</td>
-            <td>{{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(item.platform, 'Unknown') }}</td>
-            <td>{{ item.event_name }}<br><small>{{ item.channel }} · ID {{ item.event_id }}</small></td>
-            <td><span class="risk-pill risk-{{ item.severity|lower }}">{{ item.severity }}</span></td>
-            <td>{% for mapping in item.mitre_attack %}<a href="{{ mapping.url }}" target="_blank" rel="noopener noreferrer">{{ mapping.id }} · {{ mapping.name }}</a>{% if not loop.last %}<br>{% endif %}{% else %}No mapped technique{% endfor %}</td>
-            <td>{{ item.source_ip or 'Not present' }}</td>
-            <td>{{ item.destination_ip or 'Not present' }}</td>
-          </tr>
-        {% endfor %}</tbody>
-      </table></div>
-    {% else %}
-      <div class="empty-state"><strong>No detection candidates in the last 24 hours</strong><p>Connected agents may have no recent matching events. Open the agent dashboard to review the full event feed.</p><a class="primary-link" href="{{ url_for('agent_dashboard') }}">Open agent dashboard →</a></div>
-    {% endif %}
-  </section>
-
-  <section class="content-panel investigation-panel">
     <div class="panel-heading"><div><h3>How website blocking works</h3><p>Policy delivery and enforcement notes.</p></div><span class="panel-tag">LIMITED DOMAIN BLOCKING</span></div>
     <p class="role-note left-note">Supported agent versions apply exact hostnames through the operating system hosts file and report Applied or Error after check-in. This blocks those hostnames for normal system name resolution; it does not block URL paths, wildcard domains, IP-literal access, or guarantee control of browsers using encrypted DNS / DNS-over-HTTPS. It cannot block specific page content. DNS caching may delay the visible result. Removing a policy clears managed entries at the next agent check-in. If a device is offline or revoked, run that platform's local Stop command to clear entries; revoking access alone cannot send a removal policy. Do not use this as a substitute for a managed DNS gateway or full web filter.</p>
   </section>
-  <p class="scanner-privacy-note">Detection candidates are based on received agent events and configured rules. They are not a complete antivirus verdict or proof of compromise. Verify source evidence before taking action.</p>
 {% endblock %}
