@@ -2,9 +2,9 @@
 {% block content %}
   <section class="welcome-row">
     <div>
-      <p class="eyebrow">ENDPOINT SECURITY</p>
-      <h2>EDR/XDR overview</h2>
-      <p>Connected device health and recent endpoint signals across Windows, Linux, and macOS.</p>
+      <p class="eyebrow">WEB FILTERING</p>
+      <h2>Web Filtering</h2>
+      <p>Manage per-device website block policies for Windows, Linux, and macOS.</p>
     </div>
     <div class="agent-report-actions">
       <a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a>
@@ -17,19 +17,6 @@
     <div class="content-panel"><span>Devices online</span><strong>{{ online_count }}</strong><small>Recent agent check-ins</small></div>
     <div class="content-panel"><span>Detection candidates</span><strong>{{ signal_count }}</strong><small>Last 24 hours; configured rules or ATT&amp;CK candidates</small></div>
     <div class="content-panel"><span>High / Critical</span><strong>{{ severity_counts['High'] + severity_counts['Critical'] }}</strong><small>Alert levels reported by endpoint rules</small></div>
-  </section>
-
-  <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>CyberShield browser block page</h3><p>Show a CyberShield notice instead of the browser’s generic connection error.</p></div><span class="panel-tag">CHROME EXTENSION</span></div>
-    <p class="role-note left-note">Download and install the extension once in Chrome. Choose the device this browser runs on, then use the CyberShield extension icon and select <strong>Sync selected policy</strong>. Chrome will ask permission for only the blocked hostnames in that device’s policy. Sync again after changing policies. The extension redirects website navigations to a local CyberShield block page; it does not inspect page content or intercept HTTPS traffic.</p>
-    {% if device_options %}
-      <div class="investigation-filters browser-policy-controls">
-        <label for="cybershield-browser-device">Device for this browser<select class="form-control" id="cybershield-browser-device">{% for agent in device_options %}<option value="{{ agent.id }}">{{ agent.name }} · {{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(agent.platform, 'Unknown') }}</option>{% endfor %}</select></label>
-        <a class="primary-link" href="{{ url_for('download_chrome_block_extension') }}">Download Chrome extension <span aria-hidden="true">↓</span></a>
-      </div>
-      <ol class="agent-setup-steps browser-extension-steps"><li>Extract the downloaded ZIP to a folder.</li><li>Open <code>chrome://extensions</code> in Chrome and turn on <strong>Developer mode</strong>.</li><li>Choose <strong>Load unpacked</strong>, then select the extracted <code>cybershield-chrome-block-page</code> folder.</li><li>Return to this dashboard, choose the device, click the CyberShield extension icon, and select <strong>Sync selected policy</strong>.</li></ol>
-      <script id="cybershield-browser-policy-map" type="application/json">{{ browser_policy_map|tojson }}</script>
-    {% else %}<p class="role-note left-note">Create a device token in Manage agents before setting up browser block notices.</p>{% endif %}
   </section>
 
   <section class="content-panel investigation-panel">
