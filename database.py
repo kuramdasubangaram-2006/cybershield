@@ -126,7 +126,6 @@ def init_db(app):
                 agent_id INTEGER NOT NULL REFERENCES endpoint_agents(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 domains_json TEXT NOT NULL DEFAULT '[]',
-                categories_json TEXT NOT NULL DEFAULT '[]',
                 active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -177,7 +176,6 @@ def init_db(app):
                 "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
                 "agent_id INTEGER NOT NULL REFERENCES endpoint_agents(id) ON DELETE CASCADE, "
                 "name TEXT NOT NULL, domains_json TEXT NOT NULL DEFAULT '[]', "
-                "categories_json TEXT NOT NULL DEFAULT '[]', "
                 "active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), "
                 "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
@@ -193,9 +191,6 @@ def init_db(app):
             "CREATE INDEX IF NOT EXISTS endpoint_domain_policies_agent_idx "
             "ON endpoint_domain_policies(agent_id, active)"
         )
-        policy_columns = {row["name"] for row in get_db().execute("PRAGMA table_info(endpoint_domain_policies)").fetchall()}
-        if "categories_json" not in policy_columns:
-            get_db().execute("ALTER TABLE endpoint_domain_policies ADD COLUMN categories_json TEXT NOT NULL DEFAULT '[]'")
         endpoint_event_columns = {row["name"] for row in get_db().execute("PRAGMA table_info(endpoint_events)").fetchall()}
         for column, sql_type in (
             ("source_port", "INTEGER"),

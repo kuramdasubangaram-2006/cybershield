@@ -1,5 +1,5 @@
--- Run in Supabase SQL Editor before deploying web-filter policies.
--- Each policy targets one device and may include exact hostnames or category IDs.
+-- Run in Supabase SQL Editor before deploying EDR/XDR hostname policies.
+-- Each policy targets one device. Agents receive explicit hostnames, never shell commands.
 
 DO $$
 BEGIN
@@ -10,7 +10,6 @@ BEGIN
             agent_id BIGINT NOT NULL REFERENCES public.endpoint_agents(id) ON DELETE CASCADE,
             name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
             domains_json TEXT NOT NULL DEFAULT '[]',
-            categories_json TEXT NOT NULL DEFAULT '[]',
             active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
@@ -29,7 +28,6 @@ BEGIN
             agent_id BIGINT NOT NULL REFERENCES public.endpoint_agents(id) ON DELETE CASCADE,
             name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
             domains_json TEXT NOT NULL DEFAULT '[]',
-            categories_json TEXT NOT NULL DEFAULT '[]',
             active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
@@ -42,9 +40,6 @@ BEGIN
          AND agents.revoked_at IS NULL;
     END IF;
 END $$;
-
-ALTER TABLE public.endpoint_domain_policies
-    ADD COLUMN IF NOT EXISTS categories_json TEXT NOT NULL DEFAULT '[]';
 
 ALTER TABLE public.endpoint_agents
     ADD COLUMN IF NOT EXISTS policy_revision TEXT,

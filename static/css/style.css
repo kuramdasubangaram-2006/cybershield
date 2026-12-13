@@ -2037,14 +2037,6 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .policy-create-form { align-items: end; padding: 12px; border: 1px solid rgba(83, 159, 226, .2); border-radius: 10px; background: rgba(11, 28, 51, .4); }
 .policy-create-form .policy-domains-field { flex: 1 1 100%; }
 .policy-create-form textarea { min-width: min(100%, 420px); resize: vertical; }
-.category-policy-options { display: grid; flex: 1 1 100%; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 9px; margin: 0; padding: 12px; border: 1px solid rgba(83, 159, 226, .2); border-radius: 10px; }
-.category-policy-options legend { padding: 0 6px; color: #8edfff; font-size: .82rem; font-weight: 750; }
-.category-policy-option { display: flex !important; align-items: flex-start; gap: 9px !important; min-width: 0 !important; padding: 10px; border: 1px solid rgba(128, 173, 214, .18); border-radius: 8px; background: rgba(11, 28, 51, .45); }
-.category-policy-option input { margin-top: 3px; accent-color: #48d8f3; }
-.category-policy-option span, .category-policy-option small { display: block; }
-.category-policy-option strong { color: #e8f4ff; font-size: .82rem; }
-.category-policy-option small { margin-top: 4px; color: #a9c4e6; font-size: .72rem; font-weight: 400; line-height: 1.45; }
-.category-policy-option a { color: #65d8fb; }
 .inline-group-form { display: flex; align-items: center; gap: 6px; min-width: 210px; }
 .inline-group-form .form-control { min-width: 120px; }
 .investigation-table { min-width: 1180px; }
