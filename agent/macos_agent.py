@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 APP_DIR = Path("/Library/Application Support/CyberShield")
 SCRIPT_PATH = APP_DIR / "macos_agent.py"
 TOKEN_PATH = APP_DIR / "device-token"
@@ -266,7 +266,7 @@ def collect_bsm(auditpipe, event_names):
     pending = getattr(auditpipe, "_cybershield_pending", b"")
     stream_ended = False
     try:
-        while len(records) < 500:
+        while len(records) < 1000:
             newline = pending.find(b"\n")
             if newline >= 0:
                 raw_line, pending = pending[:newline], pending[newline + 1:]
@@ -413,7 +413,10 @@ def run():
             warnings.append("unified-log")
             print("Warning: Unified Log read failed: " + str(error), file=sys.stderr)
         try:
-            send_batch(token, events, warnings)
+            for start in range(0, len(events), 1000):
+                send_batch(token, events[start:start + 1000], warnings)
+            if not events:
+                send_batch(token, [], warnings)
             seen = next_seen
             secure_write(STATE_PATH, json.dumps({"seen": list(seen), "policy_ack": CURRENT_POLICY_ACK}))
             print(f"Sent {len(events)} selected event(s); check-in successful.")

@@ -1064,7 +1064,7 @@ def _agent_spl_query(query, is_admin, record_id_expression):
     sort_direction = "DESC"
     # Keep a wider default window so high-volume firewall events are less
     # likely to crowd authentication and other security events out of the feed.
-    row_limit = 500
+    row_limit = 1000
     stats_by = None
     pipeline_modifiers = []
     display_aliases = {
@@ -1923,11 +1923,11 @@ def create_app():
             "agents.name AS agent_name, agents.platform AS agent_platform, users.email AS account_email "
             "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
             "JOIN users ON users.id = agents.user_id WHERE " + where +
-            " ORDER BY events.created_at DESC, events.id DESC LIMIT 501",
+            " ORDER BY events.created_at DESC, events.id DESC LIMIT 1001",
             tuple(parameters),
         ).fetchall()
         report_events = []
-        for row in rows[:500]:
+        for row in rows[:1000]:
             event_time = parse_utc_datetime(row["event_time"])
             item = {
                 "source_ref": row["source_ref"],
@@ -2319,7 +2319,7 @@ def create_app():
 
     @app.post("/api/agent/events")
     def receive_agent_events():
-        if request.content_length and request.content_length > 512 * 1024:
+        if request.content_length and request.content_length > 2 * 1024 * 1024:
             return jsonify({"error": "Batch is too large."}), 413
         authorization = request.headers.get("Authorization", "")
         if not authorization.startswith("Bearer "):
@@ -2338,8 +2338,8 @@ def create_app():
             return jsonify({"error": "Agent token is invalid or revoked."}), 401
         payload = request.get_json(silent=True)
         events = payload.get("events") if isinstance(payload, dict) else None
-        if not isinstance(events, list) or len(events) > 500:
-            return jsonify({"error": "Send an events list containing at most 500 records."}), 400
+        if not isinstance(events, list) or len(events) > 1000:
+            return jsonify({"error": "Send an events list containing at most 1000 records."}), 400
         agent_version = payload.get("agent_version", "") if isinstance(payload, dict) else ""
         if not isinstance(agent_version, str) or (agent_version and not re.fullmatch(r"[0-9A-Za-z._+-]{1,32}", agent_version)):
             return jsonify({"error": "Agent version is invalid."}), 400

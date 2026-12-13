@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -188,7 +188,7 @@ def make_event(record):
 
 
 def read_records(cursor):
-    command = ["journalctl", "--no-pager", "--output=json", "--quiet", "-n", "500"]
+    command = ["journalctl", "--no-pager", "--output=json", "--quiet", "-n", "1000"]
     command += ["--after-cursor=" + cursor] if cursor else ["--since", "30 seconds ago"]
     result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=12)
     records = []
@@ -391,8 +391,8 @@ def run():
         events.extend(audit_events)
         try:
             if events:
-                for start in range(0, len(events), 500):
-                    send_batch(token, events[start:start + 500], warnings)
+                for start in range(0, len(events), 1000):
+                    send_batch(token, events[start:start + 1000], warnings)
             else:
                 send_batch(token, [], warnings)
             cursor = next_cursor
