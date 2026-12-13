@@ -1,0 +1,11 @@
+* { box-sizing: border-box; }
+body { min-height: 100vh; display: grid; place-items: center; margin: 0; padding: 24px; color: #eef7ff; background: radial-gradient(circle at 50% 25%, #123a59, #071321 60%); font: 16px/1.6 system-ui, sans-serif; }
+.card { width: min(100%, 620px); padding: 42px; border: 1px solid #2d6a87; border-radius: 20px; background: rgba(7, 22, 39, .94); box-shadow: 0 24px 90px #0008; }
+.mark { display: grid; width: 58px; height: 58px; place-items: center; border: 2px solid #48d7f2; border-radius: 18px; color: #54e2ff; font-size: 32px; }
+.eyebrow { margin: 26px 0 8px; color: #57dafa; font-size: 12px; font-weight: 800; letter-spacing: .16em; }
+h1 { margin: 0 0 12px; font-size: clamp(30px, 6vw, 44px); line-height: 1.12; }
+.message { color: #c9d8e8; font-size: 18px; }
+.device { margin-top: 28px; color: #aec1d3; }
+.device strong { color: #fff; }
+.help { color: #a9bbcc; }
+a { display: inline-block; margin-top: 16px; padding: 11px 18px; border-radius: 9px; color: #031622; background: #52d9f1; font-weight: 750; text-decoration: none; }

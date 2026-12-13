@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "CyberShield Block Notice",
+  "version": "1.0.0",
+  "description": "Shows a CyberShield policy notice when a blocked website is opened in Chrome.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_title": "CyberShield policy sync",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://cybershield-kb.onrender.com/account/edr-xdr*"],
+      "js": ["dashboard.js"]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html", "blocked.css", "blocked.js"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ]
+}

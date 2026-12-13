@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import shlex
+import zipfile
 from datetime import datetime, timezone, timedelta
 from pathlib import Path, PurePath
 from urllib.parse import urlsplit, urlunsplit
@@ -1794,6 +1795,13 @@ def create_app():
                 policy["domains"] = json.loads(policy["domains_json"])
             except (TypeError, json.JSONDecodeError):
                 policy["domains"] = []
+        browser_policy_map = {}
+        for policy in policies:
+            device_key = str(policy["agent_id"])
+            device_domains = browser_policy_map.setdefault(device_key, [])
+            for domain in policy["domains"]:
+                if isinstance(domain, str) and domain not in device_domains:
+                    device_domains.append(domain)
 
         return render_template(
             "edr_xdr_dashboard.html",
@@ -1807,6 +1815,27 @@ def create_app():
                              for level in ("Critical", "High", "Medium", "Low", "Info")},
             device_options=[agent for agent in agents if agent["user_id"] == user["id"]],
             policies=policies,
+            browser_policy_map=browser_policy_map,
+        )
+
+    @app.get("/account/agents/chrome-block-extension.zip")
+    @login_required
+    def download_chrome_block_extension():
+        extension_dir = Path(app.root_path) / "browser_extension"
+        if not extension_dir.is_dir():
+            abort(404)
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for file_path in sorted(extension_dir.rglob("*")):
+                if file_path.is_file():
+                    bundle.write(file_path, file_path.relative_to(extension_dir).as_posix())
+        archive.seek(0)
+        return send_file(
+            archive,
+            as_attachment=True,
+            download_name="cybershield-chrome-block-page.zip",
+            mimetype="application/zip",
+            max_age=0,
         )
 
     @app.post("/account/edr-xdr/policies")
