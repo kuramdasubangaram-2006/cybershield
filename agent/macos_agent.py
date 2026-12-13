@@ -241,7 +241,7 @@ def open_auditpipe():
     try:
         return subprocess.Popen([PRAUDIT_PATH, "-l", "-r", AUDITPIPE_PATH],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, encoding="utf-8", errors="replace", bufsize=1)
+                                bufsize=0)
     except OSError:
         return None
 
@@ -250,19 +250,33 @@ def collect_bsm(auditpipe, event_names):
     if auditpipe is None or auditpipe.stdout is None or auditpipe.poll() is not None:
         return [], False
     records = []
+    pending = getattr(auditpipe, "_cybershield_pending", b"")
+    stream_ended = False
     try:
-        readable, _, _ = select.select([auditpipe.stdout], [], [], 0)
-        while readable and len(records) < 500:
-            line = auditpipe.stdout.readline()
-            if not line:
-                break
-            event = parse_bsm_line(line.strip(), event_names)
-            if event:
-                records.append(event)
+        while len(records) < 500:
+            newline = pending.find(b"\n")
+            if newline >= 0:
+                raw_line, pending = pending[:newline], pending[newline + 1:]
+                event = parse_bsm_line(raw_line.decode("utf-8", errors="replace").strip(), event_names)
+                if event:
+                    records.append(event)
+                continue
             readable, _, _ = select.select([auditpipe.stdout], [], [], 0)
+            if not readable:
+                break
+            chunk = os.read(auditpipe.stdout.fileno(), 65536)
+            if not chunk:
+                stream_ended = True
+                break
+            pending += chunk
+            # Prevent a corrupt/non-record stream from growing memory without bound.
+            if len(pending) > 1024 * 1024:
+                pending = pending[-65536:]
     except (OSError, ValueError):
+        auditpipe._cybershield_pending = pending
         return records, False
-    return records, True
+    auditpipe._cybershield_pending = pending
+    return records, not stream_ended
 
 
 def send_batch(token, events, warnings):

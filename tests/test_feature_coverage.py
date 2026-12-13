@@ -2,12 +2,15 @@
 
 import hashlib
 import io
+import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 # Prevent app import from initializing a local database or connecting to a real one.
@@ -26,9 +29,20 @@ import site_inspector  # noqa: E402
 from site_inspector import _PageFacts, _validate_public_url  # noqa: E402
 import app as app_module  # noqa: E402
 
-
 ROOT = Path(__file__).resolve().parent
 DATASETS = ROOT / "datasets"
+AGENT_DIR = str(ROOT.parent / "agent")
+if AGENT_DIR not in sys.path:
+    sys.path.insert(0, AGENT_DIR)
+try:
+    import linux_agent  # noqa: E402
+except ImportError:
+    linux_agent = None
+try:
+    import pwd  # noqa: F401,E402
+except ImportError:
+    sys.modules["pwd"] = SimpleNamespace(getpwnam=lambda _name: SimpleNamespace(pw_dir="/tmp", pw_uid=0))
+import macos_agent  # noqa: E402
 
 
 class AnalyzerDatasetTests(unittest.TestCase):
@@ -118,6 +132,77 @@ class AnalyzerDatasetTests(unittest.TestCase):
         self.assertEqual(parser.title, "Fixture")
         self.assertEqual(parser.language, "en")
         self.assertEqual(parser.social_links[0]["platform"], "LinkedIn")
+
+    def test_linux_agent_parses_journal_and_every_configured_audit_record_type(self):
+        self.assertIsNotNone(linux_agent, "Linux agent module should import for platform independent parsing checks")
+        records = [json.loads(line) for line in (DATASETS / "linux-agent-journal.jsonl").read_text(encoding="utf-8").splitlines()]
+        events = [linux_agent.make_event(record) for record in records]
+        self.assertEqual([event["event_id"] for event in events], [1002, 1001, 1004])
+        self.assertEqual(events[0]["source_ip"], "198.51.100.25")
+        self.assertEqual(events[0]["source_port"], 5522)
+        self.assertEqual(events[1]["source_ip"], "203.0.113.44")
+        for event_name, event_id in linux_agent.AUDIT_TYPE_IDS.items():
+            line = f"type={event_name} msg=audit(1797156000.123:12345): addr=198.51.100.25"
+            with self.subTest(event_name=event_name):
+                parsed = linux_agent.make_audit_event(line)
+                self.assertIsNotNone(parsed)
+                self.assertEqual(parsed["event_id"], event_id)
+
+    def test_macos_agent_parses_unified_log_and_raw_openbsm(self):
+        records = [json.loads(line) for line in (DATASETS / "macos-unified-agent.jsonl").read_text(encoding="utf-8").splitlines()]
+        events = [macos_agent.make_event(record) for record in records]
+        self.assertEqual([event["event_id"] for event in events], [1002, 1001, 1004])
+        self.assertEqual(events[0]["source_ip"], "198.51.100.25")
+        self.assertEqual(events[1]["source_port"], 44322)
+        raw_header = (DATASETS / "macos-openbsm-header.csv").read_text(encoding="utf-8").strip()
+        parsed = macos_agent.parse_bsm_line(raw_header, {6152: "AUE_login"})
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["event_id"], 6152)
+        self.assertEqual(parsed["event_name"], "AUE_login")
+        self.assertIsNone(macos_agent.parse_bsm_line("malformed,record", {}))
+
+    def test_macos_auditpipe_reads_all_records_from_one_buffered_chunk(self):
+        class FakePipe:
+            stdout = SimpleNamespace(fileno=lambda: 73)
+            _cybershield_pending = b""
+
+            @staticmethod
+            def poll():
+                return None
+
+        pipe = FakePipe()
+        raw_records = (
+            b"20,128,11,6152,0,1797156000.123\n"
+            b"20,128,11,6153,0,1797156001.123\n"
+        )
+        with patch.object(macos_agent.select, "select", side_effect=lambda *_args: ([pipe.stdout], [], []) if not getattr(pipe, "_read_once", False) else ([], [], [])), \
+                patch.object(macos_agent.os, "read", side_effect=lambda *_args: (setattr(pipe, "_read_once", True) or raw_records)):
+            records, available = macos_agent.collect_bsm(pipe, {6152: "AUE_login", 6153: "AUE_logout"})
+        self.assertTrue(available)
+        self.assertEqual([record["event_id"] for record in records], [6152, 6153])
+        self.assertEqual(pipe._cybershield_pending, b"")
+
+    def test_macos_auditpipe_keeps_partial_record_until_next_poll(self):
+        class FakePipe:
+            stdout = SimpleNamespace(fileno=lambda: 74)
+            _cybershield_pending = b""
+
+            @staticmethod
+            def poll():
+                return None
+
+        pipe = FakePipe()
+        fragments = iter((b"20,128,11,6152,0,1797156000.123", b"\n"))
+        ready = ([pipe.stdout], [], [])
+        idle = ([], [], [])
+        with patch.object(macos_agent.select, "select", side_effect=(ready, idle, ready, idle)), \
+                patch.object(macos_agent.os, "read", side_effect=lambda *_args: next(fragments)):
+            first, first_available = macos_agent.collect_bsm(pipe, {6152: "AUE_login"})
+            second, second_available = macos_agent.collect_bsm(pipe, {6152: "AUE_login"})
+        self.assertTrue(first_available)
+        self.assertTrue(second_available)
+        self.assertEqual(first, [])
+        self.assertEqual([record["event_id"] for record in second], [6152])
 
 
 class FlaskWorkflowTests(unittest.TestCase):
@@ -314,6 +399,15 @@ class FlaskWorkflowTests(unittest.TestCase):
         agent_report = self.client.get("/account/agents/report.pdf")
         self.assertEqual(agent_report.status_code, 200)
         self.assertEqual(agent_report.mimetype, "application/pdf")
+
+        filtered = self.client.get("/api/agent/dashboard?q=search%20event_id%3D4625%20%7C%20table%20event_id%20source_ip%20record_id%20%7C%20head%2010&range=all")
+        self.assertEqual(filtered.status_code, 200, filtered.get_data(as_text=True))
+        self.assertEqual(filtered.json["display_fields"], ["event_id", "source_ip", "record_id"])
+        stats = self.client.get("/api/agent/dashboard?q=search%20platform%3Dlinux%20%7C%20stats%20count%20by%20event_id&range=all")
+        self.assertEqual(stats.status_code, 200, stats.get_data(as_text=True))
+        self.assertIsNotNone(stats.json["stats"])
+        rejected = self.client.get("/api/agent/dashboard?q=search%20event_id%3D4625%20%7C%20delete&range=all")
+        self.assertEqual(rejected.status_code, 400)
 
 
 if __name__ == "__main__":

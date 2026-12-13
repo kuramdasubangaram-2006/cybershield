@@ -1,0 +1,3 @@
+{"_COMM":"sshd","MESSAGE":"Failed password for invalid user fixture from 198.51.100.25 port 5522 ssh2","_SOURCE_REALTIME_TIMESTAMP":"1797156000000000","__CURSOR":"fixture-cursor-1"}
+{"_COMM":"sshd","MESSAGE":"Accepted publickey for fixture from 203.0.113.44 port 44322 ssh2","_SOURCE_REALTIME_TIMESTAMP":"1797156060000000","__CURSOR":"fixture-cursor-2"}
+{"_COMM":"sudo","MESSAGE":"fixture : TTY=pts/0 ; COMMAND=/usr/bin/id","_SOURCE_REALTIME_TIMESTAMP":"1797156120000000","__CURSOR":"fixture-cursor-3"}
