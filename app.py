@@ -3294,7 +3294,8 @@ def run_scan_page(module, page_title, description, analyzer):
                         result = None
                         flash("Analysis finished, but the report could not be saved. Please try again later.", "error")
                     else:
-                        if module == "URL Scanner" and result.get("virustotal", {}).get("status") == "Submitted":
+                        vendor_result = result.get("virustotal") or {}
+                        if module == "URL Scanner" and vendor_result.get("status") == "Submitted":
                             return redirect(url_for("scan_detail", scan_id=result["scan_id"]))
 
     return render_template(
