@@ -2595,6 +2595,93 @@ def create_app():
             admin_view=user["role"] == "admin",
         )
 
+    @app.get("/tools/logs/investigation")
+    @login_required
+    def endpoint_investigation():
+        """Show recent endpoint alert rules and conservative ATT&CK candidates."""
+        user = get_current_user()
+        db = get_db()
+        platform_filter = request.args.get("platform", "all").strip().lower()
+        severity_filter = request.args.get("severity", "all").strip().title()
+        search = request.args.get("q", "").strip()[:120]
+        if platform_filter not in {"all", "windows", "linux", "macos"}:
+            abort(400, "Choose a supported platform.")
+        if severity_filter not in {"All", "Critical", "High", "Medium", "Low", "Info"}:
+            abort(400, "Choose a supported severity.")
+
+        received_recently = (
+            "events.created_at >= NOW() - INTERVAL '24 hours'"
+            if current_app.config.get("DATABASE_URL")
+            else "datetime(events.created_at) >= datetime('now', '-1 day')"
+        )
+        candidate_clause = """(
+            events.alert_level IS NOT NULL
+            OR (agents.platform = 'windows' AND events.event_id IN (1102, 4698, 4697, 7045, 4624, 4625))
+            OR (agents.platform IN ('linux', 'macos') AND (
+                events.event_id IN (1001, 1002, 1003, 1004)
+                OR events.event_name IN ('AUE_sudo', 'sudo')
+            ))
+        )"""
+        conditions = ["agents.revoked_at IS NULL", received_recently, candidate_clause]
+        parameters = []
+        if user["role"] != "admin":
+            conditions.append("agents.user_id = ?")
+            parameters.append(user["id"])
+        if platform_filter != "all":
+            conditions.append("agents.platform = ?")
+            parameters.append(platform_filter)
+        event_rows = db.execute(
+            "SELECT events.id, events.event_id, events.event_name, events.channel, events.alert_level, "
+            "events.alert_text, events.source_ip, events.event_time, events.created_at, "
+            "agents.id AS agent_id, agents.name AS agent_name, agents.platform, "
+            "users.email AS account_email FROM endpoint_events AS events "
+            "JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
+            "JOIN users ON users.id = agents.user_id WHERE " + " AND ".join(conditions)
+            + " ORDER BY events.created_at DESC, events.id DESC LIMIT 1000",
+            tuple(parameters),
+        ).fetchall()
+
+        detections = []
+        for row in event_rows:
+            mappings = mitre_attack_mappings(
+                row["platform"], row["event_id"], row["event_name"], row["alert_text"]
+            )
+            has_alert = bool(row["alert_level"])
+            if not has_alert and not mappings:
+                continue
+            severity = row["alert_level"] or "Info"
+            detection = dict(row) | {
+                "severity": severity,
+                "mitre_attack": mappings,
+                "basis": "Configured alert rule" if has_alert else "ATT&CK candidate mapping",
+            }
+            if severity_filter != "All" and severity != severity_filter:
+                continue
+            if search:
+                searchable = " ".join(str(value or "") for value in (
+                    detection["agent_name"], detection["platform"], detection["event_name"],
+                    detection["channel"], detection["event_id"], detection["source_ip"],
+                    detection["alert_text"], *(mapping["id"] + " " + mapping["name"] for mapping in mappings),
+                )).casefold()
+                if search.casefold() not in searchable:
+                    continue
+            detections.append(detection)
+
+        return render_template(
+            "endpoint_investigation.html",
+            page_title="Detection & Investigation",
+            detections=detections,
+            total_detections=len(detections),
+            alert_count=sum(bool(item["alert_level"]) for item in detections),
+            affected_devices=len({item["agent_id"] for item in detections}),
+            technique_count=sum(len(item["mitre_attack"]) for item in detections),
+            platform_filter=platform_filter,
+            severity_filter=severity_filter,
+            search=search,
+            result_limit_reached=len(event_rows) == 1000,
+            admin_view=user["role"] == "admin",
+        )
+
     @app.post("/history/clear")
     @login_required
     def clear_user_history():

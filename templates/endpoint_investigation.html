@@ -1,0 +1,43 @@
+{% extends "dashboard_base.html" %}
+{% block content %}
+  <section class="welcome-row">
+    <div><p class="eyebrow">ENDPOINT DETECTION</p><h2>Detection &amp; Investigation</h2><p>Review recent agent alerts and evidence-based ATT&amp;CK candidates across your connected devices.</p></div>
+    <a class="primary-link" href="{{ url_for('agent_dashboard') }}">Open agent dashboard →</a>
+  </section>
+
+  <section class="investigation-metrics" aria-label="Detection summary for the last 24 hours">
+    <div class="content-panel"><span>Review candidates</span><strong>{{ total_detections }}</strong><small>Recent events with an alert rule or ATT&amp;CK candidate</small></div>
+    <div class="content-panel"><span>Configured alerts</span><strong>{{ alert_count }}</strong><small>Rules or event correlations raised an alert</small></div>
+    <div class="content-panel"><span>Devices involved</span><strong>{{ affected_devices }}</strong><small>Distinct devices with matching events</small></div>
+    <div class="content-panel"><span>ATT&amp;CK mappings</span><strong>{{ technique_count }}</strong><small>Candidate mappings to validate</small></div>
+  </section>
+
+  <section class="content-panel investigation-panel">
+    <div class="panel-heading"><div><h3>Detection queue · Last 24 hours</h3><p>Events are included only when a configured alert rule applies or a supported ATT&amp;CK candidate is mapped. Newest received events appear first.</p></div><span class="panel-tag">{{ detections|length }} MATCHES</span></div>
+    <form class="investigation-filters" method="get" action="{{ url_for('endpoint_investigation') }}">
+      <label>Platform<select name="platform" class="form-control"><option value="all" {% if platform_filter == 'all' %}selected{% endif %}>All platforms</option><option value="windows" {% if platform_filter == 'windows' %}selected{% endif %}>Windows</option><option value="linux" {% if platform_filter == 'linux' %}selected{% endif %}>Linux</option><option value="macos" {% if platform_filter == 'macos' %}selected{% endif %}>macOS</option></select></label>
+      <label>Severity<select name="severity" class="form-control"><option value="all" {% if severity_filter == 'All' %}selected{% endif %}>All severities</option>{% for value in ['Critical','High','Medium','Low','Info'] %}<option value="{{ value }}" {% if severity_filter == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+      <label class="investigation-search">Search<input name="q" class="form-control" maxlength="120" value="{{ search }}" placeholder="Device, event, IP, or ATT&amp;CK technique"></label>
+      <button class="btn sign-in-button" type="submit">Filter</button>
+      {% if platform_filter != 'all' or severity_filter != 'All' or search %}<a class="clear-history-button" href="{{ url_for('endpoint_investigation') }}">Clear</a>{% endif %}
+    </form>
+    {% if detections %}
+      <div class="table-responsive"><table class="data-table investigation-table"><thead><tr>{% if admin_view %}<th>Account</th>{% endif %}<th>Device</th><th>Platform</th><th>Event</th><th>Severity</th><th>Detection basis</th><th>ATT&amp;CK candidate</th><th>Source IP</th><th>Evidence / next check</th><th>Received (IST)</th></tr></thead><tbody>
+      {% for item in detections %}<tr>
+        {% if admin_view %}<td>{{ item.account_email }}</td>{% endif %}
+        <td>{{ item.agent_name }}</td><td>{{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(item.platform, 'Unknown') }}</td>
+        <td>{{ item.event_name }}<br><small>{{ item.channel }} · ID {{ item.event_id }}</small></td>
+        <td><span class="risk-pill risk-{{ item.severity|lower }}">{{ item.severity }}</span></td><td>{{ item.basis }}</td>
+        <td>{% for mapping in item.mitre_attack %}<a href="{{ mapping.url }}" target="_blank" rel="noopener noreferrer">{{ mapping.id }} · {{ mapping.name }}</a>{% if not loop.last %}<br>{% endif %}{% else %}No mapped technique{% endfor %}</td>
+        <td>{{ item.source_ip or 'Not present' }}</td>
+        <td>{{ item.alert_text or 'Validate the source event and surrounding device activity.' }}{% if item.mitre_attack %}<details class="investigation-evidence"><summary>Mapping evidence</summary>{% for mapping in item.mitre_attack %}<p>{{ mapping.evidence }}</p>{% endfor %}</details>{% endif %}</td>
+        <td>{{ item.created_at|ist_datetime }}</td>
+      </tr>{% endfor %}
+      </tbody></table></div>
+    {% else %}
+      <div class="empty-state"><strong>No matching detection candidates</strong><p>There may be no recent endpoint events, or none matched the currently configured alert rules and ATT&amp;CK mappings. Check device event sources on the agent dashboard.</p></div>
+    {% endif %}
+    {% if result_limit_reached %}<p class="role-note left-note">Showing the newest 1,000 eligible events before filters. Narrow by platform, severity, or search term to review a smaller set.</p>{% endif %}
+  </section>
+  <p class="scanner-privacy-note">This is a focused endpoint log review, not a full EDR/XDR platform or a confirmed threat verdict. ATT&amp;CK mappings are investigation candidates. Verify each event on its source device before taking action. No remote commands are sent.</p>
+{% endblock %}

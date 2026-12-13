@@ -2011,6 +2011,21 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .agent-source-coverage-list { min-width: 260px; margin: 0; padding-left: 18px; color: #c8def7; font-size: .78rem; line-height: 1.55; }
 .agent-source-coverage-list li + li { margin-top: 3px; }
 .agent-health-note { line-height: 1.5; }
+.side-sub-link { margin: -5px 0 4px 18px; min-height: 34px; padding-top: 7px; padding-bottom: 7px; border-left: 1px solid rgba(109, 200, 246, .28); font-size: .84rem; }
+.investigation-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.investigation-metrics .content-panel { display: grid; gap: 6px; margin: 0; padding: 15px 17px; }
+.investigation-metrics span { color: #a9c4e6; font-size: .8rem; }
+.investigation-metrics strong { color: #83eaff; font-size: 1.6rem; line-height: 1.1; }
+.investigation-metrics small { color: #b4c8de; font-size: .74rem; line-height: 1.45; }
+.investigation-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 0 0 14px; }
+.investigation-filters label { display: grid; gap: 5px; min-width: 140px; color: #a9c4e6; font-size: .78rem; }
+.investigation-filters .investigation-search { flex: 1 1 260px; }
+.investigation-table { min-width: 1180px; }
+.investigation-evidence { margin-top: 6px; color: #9fdfff; }
+.investigation-evidence summary { cursor: pointer; font-size: .78rem; }
+.investigation-evidence p { margin: 5px 0 0; color: #bdd1e8; font-size: .76rem; }
+@media (max-width: 860px) { .investigation-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .investigation-metrics { grid-template-columns: 1fr; } }
 .agent-severity { display: inline-block; width: fit-content; padding: 3px 8px; border: 1px solid rgba(141, 165, 197, .25); border-radius: 999px; background: rgba(118, 140, 174, .14); color: #d4deed; font-size: .72rem; font-weight: 750; }
 .agent-severity-high { border-color: rgba(255, 95, 122, .36); background: rgba(255, 75, 103, .15); color: #ffafbd; }
 .agent-severity-medium { border-color: rgba(255, 184, 77, .34); background: rgba(255, 184, 77, .14); color: #ffda9c; }

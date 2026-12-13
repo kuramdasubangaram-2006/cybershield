@@ -253,7 +253,7 @@ class FlaskWorkflowTests(unittest.TestCase):
         for path in (
             "/admin", "/admin/activity", "/account/agents", "/account/agent-dashboard",
             "/api/agent/dashboard", "/alerts-history", "/reports", "/admin/users",
-            "/account/password", "/tools/url", "/tools/file", "/tools/logs",
+            "/account/password", "/tools/url", "/tools/file", "/tools/logs", "/tools/logs/investigation",
             "/health", "/robots.txt", "/sitemap.xml",
         ):
             with self.subTest(path=path):
@@ -309,6 +309,65 @@ class FlaskWorkflowTests(unittest.TestCase):
         with self.app.app_context():
             deleted = app_module.get_db().execute("SELECT id FROM endpoint_agents WHERE id = ?", (agent["id"],)).fetchone()
         self.assertIsNone(deleted)
+
+    def test_endpoint_investigation_shows_alert_and_attack_candidate_from_agent_event(self):
+        token = "fixture-investigation-token"
+        with self.app.app_context():
+            db = app_module.get_db()
+            db.execute(
+                "INSERT INTO endpoint_agents (user_id, name, platform, token_hash) VALUES (?, ?, ?, ?)",
+                (self.user_id, "Investigation fixture", "windows", hashlib.sha256(token.encode()).hexdigest()),
+            )
+            db.commit()
+        response = self.client.post(
+            "/api/agent/events",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"agent_version": "test", "events": [{
+                "channel": "Security", "event_id": 4698, "record_id": "148",
+                "event_time": "2026-12-13T10:00:00Z",
+            }]},
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        page = self.client.get("/tools/logs/investigation?platform=windows")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Windows scheduled task created", page.data)
+        self.assertIn(b"T1053.005", page.data)
+        self.assertIn(b"Configured alert rule", page.data)
+        empty_filter = self.client.get("/tools/logs/investigation?severity=Critical")
+        self.assertEqual(empty_filter.status_code, 200)
+        self.assertIn(b"No matching detection candidates", empty_filter.data)
+
+    def test_endpoint_investigation_limits_user_to_owned_devices(self):
+        password_hash = app_module.generate_password_hash("other-user-test-password")
+        with self.app.app_context():
+            db = app_module.get_db()
+            user_id = db.execute(
+                "INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'user') RETURNING id",
+                ("isolated-user@example.invalid", password_hash),
+            ).fetchone()["id"]
+            db.execute(
+                "INSERT INTO endpoint_agents (user_id, name, platform, token_hash) VALUES (?, ?, ?, ?)",
+                (user_id, "Owned investigation device", "windows", hashlib.sha256(b"owned-token").hexdigest()),
+            )
+            owned_agent_id = db.execute(
+                "SELECT id FROM endpoint_agents WHERE name = ?", ("Owned investigation device",)
+            ).fetchone()["id"]
+            db.execute(
+                "INSERT INTO endpoint_events (agent_id, source_ref, event_time, channel, event_id, event_name, alert_level, alert_text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (owned_agent_id, "security:owned-1", "2026-12-13T10:00:00+00:00", "Security", 1102,
+                 "Windows Security audit log cleared", "High", "Review the source device."),
+            )
+            db.commit()
+            password_token = app_module.make_password_token(password_hash)
+        user_client = self.app.test_client()
+        with user_client.session_transaction() as session:
+            session["user_id"] = user_id
+            session["password_token"] = password_token
+        page = user_client.get("/tools/logs/investigation")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Owned investigation device", page.data)
+        self.assertNotIn(b"Investigation fixture", page.data)
 
     def test_url_scan_missing_vendor_result_regression(self):
         token = self.csrf("/tools/url")
