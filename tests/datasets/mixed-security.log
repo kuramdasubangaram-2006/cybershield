@@ -1,0 +1,10 @@
+2026-12-13T10:00:00Z host=ws-test channel=Security event_id=4625 severity=warning source_ip=198.51.100.25 source_port=5501 destination_ip=192.0.2.10 destination_port=3389 protocol=TCP message="failed logon"
+2026-12-13T10:00:10Z host=ws-test channel=Security event_id=4625 severity=warning source_ip=198.51.100.25 source_port=5502 destination_ip=192.0.2.10 destination_port=3389 protocol=TCP message="failed logon"
+2026-12-13T10:00:20Z host=ws-test channel=Security event_id=4625 severity=warning source_ip=198.51.100.25 source_port=5503 destination_ip=192.0.2.10 destination_port=3389 protocol=TCP message="failed logon"
+2026-12-13T10:00:30Z host=ws-test channel=Security event_id=4625 severity=warning source_ip=198.51.100.25 source_port=5504 destination_ip=192.0.2.10 destination_port=3389 protocol=TCP message="failed logon"
+2026-12-13T10:00:40Z host=ws-test channel=Security event_id=4625 severity=warning source_ip=198.51.100.25 source_port=5505 destination_ip=192.0.2.10 destination_port=3389 protocol=TCP message="failed logon"
+2026-12-13T10:01:00Z host=ws-test channel=Security event_id=4624 severity=info source_ip=198.51.100.25 source_port=5506 destination_ip=192.0.2.10 destination_port=3389 protocol=TCP message="successful logon"
+2026-12-13T10:02:00Z host=ws-test channel=Security event_id=1102 severity=high message="security audit log cleared"
+2026-12-13T10:03:00Z host=ws-test channel=Security event_id=4698 severity=medium message="scheduled task created"
+2026-12-13T10:04:00Z host=ws-test channel=Security event_id=4625 severity=warning source_ip=198.51.100.25 message="password=EXAMPLE_REDACT_ME failed logon"
+2026-12-13T10:05:00Z scanner=fixture asset=web-test CVE-2021-44228 CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H severity=critical protocol=TCP
