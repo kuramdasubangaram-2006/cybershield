@@ -1,6 +1,6 @@
 # CyberShield
 
-CyberShield is a Flask web app for basic security checks, account management, and scan history. The live demo is at [cybershield-aoox.onrender.com](https://cybershield-aoox.onrender.com).
+CyberShield KB is a Flask security workspace for reviewing files, URLs, security logs, vulnerability scanner exports, and selected endpoint events. The hosted site is [cybershield-kb.onrender.com](https://cybershield-kb.onrender.com).
 
 ## Features
 
@@ -9,7 +9,10 @@ CyberShield is a Flask web app for basic security checks, account management, an
 - Users can change their password; Admins can set a temporary password for User accounts.
 - URL structure checks plus a bounded, read-only request for public page metadata. The scanner does not run page scripts, submit forms, crawl links, or download linked files.
 - File metadata and signature checks performed in memory.
-- Basic keyword checks for pasted log text.
+- Log Analysis parses supported event formats, extracts available fields, maps configured signals to candidate MITRE ATT&CK techniques, and imports Nessus XML findings with their source CVE/CVSS data. ATT&CK mappings are candidates and are not proof of an attack.
+- Windows, Linux, and macOS endpoint agents report selected event metadata to the Agent dashboard. Windows uses selected Event Log IDs; Linux uses systemd journal and auditd when available; macOS uses Unified Logging and OpenBSM where permitted. Agent feeds are not full endpoint vulnerability scans.
+- The Web Filtering page sends exact-hostname block policies to enrolled devices. Enforcement uses the operating system hosts file; it does not provide category/content inspection, wildcard or path filtering, or guaranteed control of browsers using encrypted DNS.
+- Agent dashboard charts, event tables, platform filters, search, event-source health, alerts, and PDF reports use the data the agents actually report.
 - Scan history, alerts, and downloadable reports.
 - Saved scans open a detailed view with local indicators, checked facts, and suggested next steps.
 - Scan detail pages can be downloaded as a single-scan PDF report.
@@ -52,7 +55,7 @@ For an existing hosted CyberShield Supabase database, run `supabase_app_controls
 
 For hosted 24-hour retention, run `supabase_retention.sql` in the Supabase SQL Editor. It replaces the named schedule and removes scan history and endpoint event records (including event-based alerts) older than 24 hours every five minutes. Local SQLite development performs the same cleanup when requests arrive. Admin audit activity is retained separately.
 
-Before deploying multi-platform endpoint agents to an existing Supabase database, run `supabase_multiplatform_agents.sql` once in the Supabase SQL Editor. Existing devices default to Windows. The Agents page then provides Windows, Linux (systemd journal), and macOS (Unified Logging) setup options. Linux installation needs `sudo`; macOS installs a per-user LaunchAgent. Platform agents send selected authentication-event metadata only, and source IPs are shown only when present in the operating-system logs.
+Before deploying multi-platform endpoint agents to an existing Supabase database, run `supabase_multiplatform_agents.sql` once in the Supabase SQL Editor. Existing devices default to Windows. The Agents page then provides Windows, Linux, and macOS setup options. The Linux agent runs as a systemd service; the macOS installer requires `sudo` and installs a system LaunchDaemon. Agents collect only configured event types and selected metadata. Network details appear only when the source operating-system records contain them. Authentication events generally do not include destination endpoints; a related firewall event may be correlated when the device, source address, and time window match.
 
 ## Hosted deployment
 

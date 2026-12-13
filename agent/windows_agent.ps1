@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.5.0'
+$AgentVersion = '1.6.0'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -175,7 +175,8 @@ $channels = @(
     @{ Name = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Key = 'RdpLocal'; Ids = @(21, 22, 23, 24, 25) },
     @{ Name = 'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational'; Key = 'RdpRemote'; Ids = @(1149) }
 )
-$channelBatchLimit = 250
+$channelBatchLimit = 500
+$serverBatchLimit = 2000
 $headers = @{ Authorization = "Bearer $agentToken" }
 
 function Save-AgentState {
@@ -344,7 +345,17 @@ while ($true) {
 
     try {
         # Empty batches are heartbeats, allowing the dashboard to show the device as online.
-        Send-AgentBatch -Events $batch.ToArray() -WarningChannels $warningChannels.ToArray() -PolicyAck $state.PolicyAck
+        $events = $batch.ToArray()
+        if ($events.Count -eq 0) {
+            Send-AgentBatch -Events @() -WarningChannels $warningChannels.ToArray() -PolicyAck $state.PolicyAck
+        }
+        else {
+            for ($offset = 0; $offset -lt $events.Count; $offset += $serverBatchLimit) {
+                $lastIndex = [Math]::Min($offset + $serverBatchLimit - 1, $events.Count - 1)
+                $eventChunk = @($events[$offset..$lastIndex])
+                Send-AgentBatch -Events $eventChunk -WarningChannels $warningChannels.ToArray() -PolicyAck $state.PolicyAck
+            }
+        }
         foreach ($key in $nextCursors.Keys) { $state.Cursors[$key] = $nextCursors[$key] }
         Save-AgentState
         if ($batch.Count -gt 0) { Write-Host "Sent $($batch.Count) selected event(s) at $(Get-Date -Format 'HH:mm:ss')." -ForegroundColor Green }

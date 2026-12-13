@@ -544,6 +544,7 @@ class FlaskWorkflowTests(unittest.TestCase):
         filtered = self.client.get("/api/agent/dashboard?q=search%20event_id%3D4625%20%7C%20table%20event_id%20source_ip%20record_id%20%7C%20head%2010&range=all")
         self.assertEqual(filtered.status_code, 200, filtered.get_data(as_text=True))
         self.assertEqual(filtered.json["display_fields"], ["event_id", "source_ip", "record_id"])
+        self.assertTrue(any(event["event_id"] == 4625 for event in filtered.json["events"]))
         stats = self.client.get("/api/agent/dashboard?q=search%20platform%3Dlinux%20%7C%20stats%20count%20by%20event_id&range=all")
         self.assertEqual(stats.status_code, 200, stats.get_data(as_text=True))
         self.assertIsNotNone(stats.json["stats"])

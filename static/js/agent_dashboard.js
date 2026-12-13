@@ -95,6 +95,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const platformCaption = panel.querySelector("[data-agent-platform-caption]");
   let selectedPlatform = "all";
   let activeFilter = "";
+  let refreshInProgress = false;
   const rangeLabels = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", all: "all available events" };
 
   const cell = (row, value, className, fieldName) => {
@@ -341,6 +342,9 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const refresh = async () => {
+    // Avoid overlapping 15-second polling requests when the API is slow.
+    if (refreshInProgress) return;
+    refreshInProgress = true;
     try {
       const url = new URL(panel.dataset.apiUrl, window.location.href);
       if (activeFilter) url.searchParams.set("q", activeFilter);
@@ -369,6 +373,8 @@ document.addEventListener("DOMContentLoaded", () => {
       statsWrap.hidden = true;
       eventsWrap.hidden = false;
       showMessage(error.message || "Agent feed is temporarily unavailable.");
+    } finally {
+      refreshInProgress = false;
     }
   };
 
