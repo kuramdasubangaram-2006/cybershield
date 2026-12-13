@@ -258,6 +258,9 @@ class FlaskWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertIn(self.client.get(path).status_code, (200, 302))
+        dashboard = self.client.get("/account/agent-dashboard")
+        self.assertIn(b"Agent health &amp; event-source coverage", dashboard.data)
+        self.assertIn(b"Sources reporting (24h)", dashboard.data)
 
     def test_login_registration_logout_and_oauth_fallback(self):
         anonymous = self.app.test_client()
@@ -399,6 +402,16 @@ class FlaskWorkflowTests(unittest.TestCase):
         agent_report = self.client.get("/account/agents/report.pdf")
         self.assertEqual(agent_report.status_code, 200)
         self.assertEqual(agent_report.mimetype, "application/pdf")
+
+        dashboard = self.client.get("/api/agent/dashboard?range=all")
+        self.assertEqual(dashboard.status_code, 200, dashboard.get_data(as_text=True))
+        devices = {device["platform"].lower(): device for device in dashboard.json["devices"]}
+        for platform, expected_channel in (("windows", "Security"), ("linux", "Linux/auditd"), ("macos", "macOS/OpenBSM Audit")):
+            with self.subTest(coverage_platform=platform):
+                sources = {item["channel"]: item for item in devices[platform]["event_sources"]}
+                self.assertIn(expected_channel, sources)
+                self.assertGreater(sources[expected_channel]["event_count"], 0)
+                self.assertTrue(sources[expected_channel]["last_received_at"])
 
         filtered = self.client.get("/api/agent/dashboard?q=search%20event_id%3D4625%20%7C%20table%20event_id%20source_ip%20record_id%20%7C%20head%2010&range=all")
         self.assertEqual(filtered.status_code, 200, filtered.get_data(as_text=True))

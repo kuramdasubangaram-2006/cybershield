@@ -139,7 +139,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!devices.length) {
       const row = document.createElement("tr");
       const message = cell(row, "No active agents for this platform.");
-      message.colSpan = 8;
+      message.colSpan = 9;
       devicesBody.append(row);
       healthSummary.textContent = "No active devices";
       healthSummary.dataset.state = "neutral";
@@ -157,6 +157,21 @@ document.addEventListener("DOMContentLoaded", () => {
       cell(row, device.last_event_at ? displayTime(device.last_event_at) : "No events received");
       const freshness = cell(row, device.event_freshness);
       freshness.className = device.event_freshness_state === "recent" ? "agent-health-good" : "agent-health-warning";
+      const sourcesCell = cell(row, "");
+      const sources = Array.isArray(device.event_sources) ? device.event_sources : [];
+      if (sources.length) {
+        const list = document.createElement("ul");
+        list.className = "agent-source-coverage-list";
+        sources.forEach((source) => {
+          const item = document.createElement("li");
+          const received = source.last_received_at ? ` · last received ${displayTime(source.last_received_at)}` : "";
+          item.textContent = `${source.channel}: ${source.event_count} event(s)${received}`;
+          list.append(item);
+        });
+        sourcesCell.append(list);
+      } else {
+        sourcesCell.textContent = "No events received in the last 24 hours";
+      }
       const diagnostic = cell(row, device.diagnostic);
       diagnostic.className = device.diagnostic_state === "good" ? "agent-health-good" : "agent-health-warning";
       if (device.diagnostic_state !== "good") attentionCount += 1;

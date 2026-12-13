@@ -2008,6 +2008,8 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .agent-health-good { color: #9bf3d7 !important; font-weight: 700; }
 .agent-health-warning { color: #ffd18a !important; font-weight: 700; }
 .agent-device-health td:last-child { min-width: 300px; white-space: normal; }
+.agent-source-coverage-list { min-width: 260px; margin: 0; padding-left: 18px; color: #c8def7; font-size: .78rem; line-height: 1.55; }
+.agent-source-coverage-list li + li { margin-top: 3px; }
 .agent-health-note { line-height: 1.5; }
 .agent-severity { display: inline-block; width: fit-content; padding: 3px 8px; border: 1px solid rgba(141, 165, 197, .25); border-radius: 999px; background: rgba(118, 140, 174, .14); color: #d4deed; font-size: .72rem; font-weight: 750; }
 .agent-severity-high { border-color: rgba(255, 95, 122, .36); background: rgba(255, 75, 103, .15); color: #ffafbd; }

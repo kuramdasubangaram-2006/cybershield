@@ -16,9 +16,9 @@
   </section>
   <div class="agent-live-status" data-agent-status role="status">Connecting to agent event feed…</div>
   <section class="agent-device-health" aria-labelledby="agent-device-health-title">
-    <div class="agent-device-health-heading"><div><h4 id="agent-device-health-title">Agent connection diagnostics</h4><p>Check-in confirms connectivity; event receipts and agent-reported warnings help identify collection issues.</p></div><span data-agent-health-summary>Loading device status…</span></div>
-    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Agent version</th><th>Connection</th><th>Last check-in</th><th>Last event</th><th>Event freshness</th><th>Diagnostic</th></tr></thead><tbody data-agent-devices><tr><td colspan="8">Loading device status…</td></tr></tbody></table></div>
-    <p class="agent-health-note">No recent matching events may be normal when a device is idle. Rejected token requests cannot be tied to a device; check the agent output for errors and confirm the token is active under Manage agents.</p>
+    <div class="agent-device-health-heading"><div><h4 id="agent-device-health-title">Agent health &amp; event-source coverage</h4><p>Check-in confirms connectivity. Source counts show events actually received during the last 24 hours.</p></div><span data-agent-health-summary>Loading device status…</span></div>
+    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Agent version</th><th>Connection</th><th>Last check-in</th><th>Last event</th><th>Event freshness</th><th>Sources reporting (24h)</th><th>Diagnostic</th></tr></thead><tbody data-agent-devices><tr><td colspan="9">Loading device status…</td></tr></tbody></table></div>
+    <p class="agent-health-note">A source appears only after it sends events. No recent events may mean the device is idle or the source has no matching records. Agent-reported read warnings are shown in diagnostics; rejected token requests cannot be tied to a device.</p>
   </section>
   <nav class="agent-log-platform-tabs" aria-label="Filter agent logs by platform" data-agent-platform-tabs>
     <button type="button" class="active" data-agent-platform="all" aria-pressed="true">All agent logs</button>
@@ -47,4 +47,4 @@
   </div>
   <p class="scanner-privacy-note">ATT&amp;CK entries are evidence-based candidate mappings for supported event patterns, not confirmed adversary behavior. Unmapped events stay unmapped. These agent events are not a full antivirus or network-wide verdict.</p>
 </section>
-<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='agent-freshness-1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/agent_dashboard.js', v='agent-coverage-1') }}" defer></script>

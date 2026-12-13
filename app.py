@@ -2041,6 +2041,26 @@ def create_app():
             + " ORDER BY agents.name, agents.id",
             tuple(device_parameters),
         ).fetchall()
+        source_received_clause = (
+            "events.created_at >= NOW() - INTERVAL '24 hours'"
+            if current_app.config.get("DATABASE_URL")
+            else "datetime(events.created_at) >= datetime('now', '-1 day')"
+        )
+        source_rows = db.execute(
+            "SELECT events.agent_id, events.channel, COUNT(*) AS event_count, "
+            "MAX(events.created_at) AS last_received_at "
+            "FROM endpoint_events AS events JOIN endpoint_agents AS agents ON agents.id = events.agent_id "
+            "WHERE " + " AND ".join(device_scope) + " AND " + source_received_clause + " "
+            "GROUP BY events.agent_id, events.channel ORDER BY events.agent_id, event_count DESC, events.channel",
+            tuple(device_parameters),
+        ).fetchall()
+        sources_by_agent = {}
+        for source in source_rows:
+            sources_by_agent.setdefault(source["agent_id"], []).append({
+                "channel": source["channel"],
+                "event_count": source["event_count"],
+                "last_received_at": str(source["last_received_at"]) if source["last_received_at"] else None,
+            })
         devices = []
         for device in device_rows:
             last_event_at = device["last_event_at"]
@@ -2093,6 +2113,7 @@ def create_app():
                 "last_event_at": str(last_event_at) if last_event_at else None,
                 "event_freshness": freshness_label,
                 "event_freshness_state": freshness_state,
+                "event_sources": sources_by_agent.get(device["id"], []),
                 "diagnostic": diagnostic,
                 "diagnostic_state": diagnostic_state,
             })
