@@ -917,7 +917,7 @@ def _normalize_policy_domains(value):
 def _effective_domain_policy(db, agent_id):
     policies = db.execute(
         "SELECT id, domains_json FROM endpoint_domain_policies "
-        "WHERE agent_id = ? AND active = 1 ORDER BY id",
+        "WHERE agent_id = ? AND active = TRUE ORDER BY id",
         (agent_id,),
     ).fetchall()
     entries = []
@@ -1838,7 +1838,7 @@ def create_app():
                 if agent is None:
                     abort(404)
                 policy_count = db.execute(
-                    "SELECT COUNT(*) AS count FROM endpoint_domain_policies WHERE agent_id = ? AND active = 1",
+                    "SELECT COUNT(*) AS count FROM endpoint_domain_policies WHERE agent_id = ? AND active = TRUE",
                     (agent_id,),
                 ).fetchone()["count"]
                 if policy_count >= 10:
