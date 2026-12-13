@@ -875,6 +875,72 @@ def _agent_is_online(last_seen_at, now=None):
     return timedelta(0) <= now - seen.astimezone(timezone.utc) <= timedelta(seconds=90)
 
 
+def _normalize_policy_domains(value):
+    """Accept exact DNS hostnames only; policies never contain URLs or commands."""
+    if not isinstance(value, str):
+        raise ValueError("Enter one hostname per line.")
+    domains = []
+    for raw_line in value.splitlines():
+        hostname = raw_line.strip().rstrip(".")
+        if not hostname or hostname.startswith("#"):
+            continue
+        if any(char in hostname for char in ("/", "\\", "*", "?", "@", ":")):
+            raise ValueError("Enter hostnames only, without URL paths, ports, or wildcards.")
+        try:
+            normalized = hostname.encode("idna").decode("ascii").lower()
+        except UnicodeError as error:
+            raise ValueError("A hostname contains invalid international characters.") from error
+        if len(normalized) > 253 or "." not in normalized:
+            raise ValueError("Enter a fully qualified hostname such as example.com.")
+        labels = normalized.split(".")
+        if any(
+            not label or len(label) > 63 or not label[0].isalnum() or not label[-1].isalnum()
+            or any(not (char.isalnum() or char == "-") for char in label)
+            for label in labels
+        ) or len(labels[-1]) < 2:
+            raise ValueError("One or more hostnames are invalid.")
+        try:
+            ipaddress.ip_address(normalized)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("Enter domain names, not IP addresses.")
+        if normalized not in domains:
+            domains.append(normalized)
+    if not domains:
+        raise ValueError("Enter at least one hostname to block.")
+    if len(domains) > 50:
+        raise ValueError("A policy can contain at most 50 hostnames.")
+    return domains
+
+
+def _effective_domain_policy(db, group_id):
+    policies = []
+    if group_id is not None:
+        policies = db.execute(
+            "SELECT id, domains_json FROM endpoint_domain_policies "
+            "WHERE group_id = ? AND active = 1 ORDER BY id",
+            (group_id,),
+        ).fetchall()
+    entries = []
+    domains = []
+    for policy in policies:
+        try:
+            policy_domains = json.loads(policy["domains_json"])
+        except (TypeError, json.JSONDecodeError):
+            policy_domains = []
+        if not isinstance(policy_domains, list):
+            policy_domains = []
+        for domain in policy_domains:
+            if isinstance(domain, str) and domain not in domains:
+                domains.append(domain)
+        entries.append({"id": policy["id"], "domains": policy_domains})
+    revision = hashlib.sha256(
+        json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).hexdigest()[:24]
+    return {"revision": revision, "blocked_domains": domains}
+
+
 def _agent_spl_filter(query, is_admin, record_id_expression):
     """Compile safe search/where predicates from the supported SPL-style subset."""
     query = str(query or "").strip()
@@ -1656,26 +1722,38 @@ def create_app():
     @app.get("/account/edr-xdr")
     @login_required
     def edr_xdr_dashboard():
-        """Show a dedicated overview of real endpoint signals and policy readiness."""
+        """Show endpoint signals and manage exact-host domain-block policies."""
         user = get_current_user()
         db = get_db()
-        agent_conditions = ["revoked_at IS NULL"]
+        agent_conditions = ["agents.revoked_at IS NULL"]
         agent_parameters = []
         event_conditions = ["agents.revoked_at IS NULL"]
         event_parameters = []
         if user["role"] != "admin":
-            agent_conditions.append("user_id = ?")
+            agent_conditions.append("agents.user_id = ?")
             agent_parameters.append(user["id"])
             event_conditions.append("agents.user_id = ?")
             event_parameters.append(user["id"])
 
         agents = [dict(row) for row in db.execute(
-            "SELECT id, name, platform, last_seen_at, agent_version FROM endpoint_agents WHERE "
-            + " AND ".join(agent_conditions) + " ORDER BY name",
+            "SELECT agents.id, agents.user_id, agents.name, agents.platform, agents.last_seen_at, "
+            "agents.agent_version, agents.group_id, groups.name AS group_name, agents.policy_revision, "
+            "agents.policy_status, agents.policy_error, agents.policy_applied_at "
+            "FROM endpoint_agents AS agents LEFT JOIN endpoint_device_groups AS groups ON groups.id = agents.group_id "
+            "WHERE " + " AND ".join(agent_conditions) + " ORDER BY agents.name",
             tuple(agent_parameters),
         ).fetchall()]
         for agent in agents:
             agent["online"] = _agent_is_online(agent["last_seen_at"])
+            desired_policy = _effective_domain_policy(db, agent["group_id"])
+            agent["policy_delivery"] = (
+                "Applied" if agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]
+                else "Error" if agent["policy_status"] == "error" and agent["policy_revision"] == desired_policy["revision"]
+                else "No policy" if not desired_policy["blocked_domains"] and not agent["policy_revision"]
+                else "Pending"
+            )
+            if agent["user_id"] != user["id"]:
+                agent["policy_delivery"] = "Managed by device owner"
         platform_counts = {
             platform: {
                 "devices": sum(agent["platform"] == platform for agent in agents),
@@ -1706,6 +1784,26 @@ def create_app():
                 "mitre_attack": mappings,
             })
 
+        groups = [dict(row) for row in db.execute(
+            "SELECT groups.id, groups.name, groups.created_at, "
+            "(SELECT COUNT(*) FROM endpoint_agents AS agents WHERE agents.group_id = groups.id "
+            "AND agents.revoked_at IS NULL) AS device_count "
+            "FROM endpoint_device_groups AS groups WHERE groups.user_id = ? ORDER BY groups.name",
+            (user["id"],),
+        ).fetchall()]
+        policies = [dict(row) for row in db.execute(
+            "SELECT policies.id, policies.name, policies.group_id, policies.domains_json, policies.created_at, "
+            "groups.name AS group_name FROM endpoint_domain_policies AS policies "
+            "JOIN endpoint_device_groups AS groups ON groups.id = policies.group_id "
+            "WHERE policies.user_id = ? ORDER BY policies.id DESC",
+            (user["id"],),
+        ).fetchall()]
+        for policy in policies:
+            try:
+                policy["domains"] = json.loads(policy["domains_json"])
+            except (TypeError, json.JSONDecodeError):
+                policy["domains"] = []
+
         return render_template(
             "edr_xdr_dashboard.html",
             page_title="EDR/XDR",
@@ -1716,7 +1814,121 @@ def create_app():
             signal_count=len(signals),
             severity_counts={level: sum(item["severity"] == level for item in signals)
                              for level in ("Critical", "High", "Medium", "Low", "Info")},
+            groups=groups,
+            policies=policies,
+            can_assign_agents=user["role"] != "admin" or any(agent["user_id"] == user["id"] for agent in agents),
         )
+
+    @app.post("/account/edr-xdr/groups")
+    @login_required
+    def create_endpoint_device_group():
+        if not validate_csrf():
+            abort(400)
+        user = get_current_user()
+        name = request.form.get("name", "").strip()
+        if not name or len(name) > 80:
+            flash("Enter a device group name up to 80 characters long.", "error")
+        else:
+            db = get_db()
+            try:
+                db.execute("INSERT INTO endpoint_device_groups (user_id, name) VALUES (?, ?)", (user["id"], name))
+                db.commit()
+                flash("Device group created.", "success")
+            except INTEGRITY_ERRORS:
+                db.rollback()
+                flash("A group with that name already exists on your account.", "error")
+        return redirect(url_for("edr_xdr_dashboard"))
+
+    @app.post("/account/edr-xdr/agents/<int:agent_id>/group")
+    @login_required
+    def assign_endpoint_device_group(agent_id):
+        if not validate_csrf():
+            abort(400)
+        user = get_current_user()
+        raw_group_id = request.form.get("group_id", "").strip()
+        group_id = None
+        if raw_group_id:
+            try:
+                group_id = int(raw_group_id)
+            except ValueError:
+                abort(400, "Invalid device group.")
+            group = get_db().execute(
+                "SELECT id FROM endpoint_device_groups WHERE id = ? AND user_id = ?", (group_id, user["id"])
+            ).fetchone()
+            if group is None:
+                abort(404)
+        db = get_db()
+        result = db.execute(
+            "UPDATE endpoint_agents SET group_id = ?, policy_status = 'pending' "
+            "WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+            (group_id, agent_id, user["id"]),
+        )
+        if not result.rowcount:
+            abort(404)
+        db.commit()
+        flash("Device group assignment updated. The agent will receive its new policy at next check-in.", "success")
+        return redirect(url_for("edr_xdr_dashboard"))
+
+    @app.post("/account/edr-xdr/policies")
+    @login_required
+    def create_endpoint_domain_policy():
+        if not validate_csrf():
+            abort(400)
+        user = get_current_user()
+        name = request.form.get("name", "").strip()
+        try:
+            group_id = int(request.form.get("group_id", ""))
+        except ValueError:
+            group_id = None
+        if not name or len(name) > 80:
+            flash("Enter a policy name up to 80 characters long.", "error")
+        elif group_id is None:
+            flash("Choose a device group for this policy.", "error")
+        else:
+            try:
+                domains = _normalize_policy_domains(request.form.get("domains", ""))
+            except ValueError as error:
+                flash(str(error), "error")
+            else:
+                db = get_db()
+                group = db.execute(
+                    "SELECT id FROM endpoint_device_groups WHERE id = ? AND user_id = ?",
+                    (group_id, user["id"]),
+                ).fetchone()
+                if group is None:
+                    abort(404)
+                policy_count = db.execute(
+                    "SELECT COUNT(*) AS count FROM endpoint_domain_policies WHERE group_id = ? AND active = 1",
+                    (group_id,),
+                ).fetchone()["count"]
+                if policy_count >= 10:
+                    flash("A device group can have at most 10 active domain policies.", "error")
+                    return redirect(url_for("edr_xdr_dashboard"))
+                db.execute(
+                    "INSERT INTO endpoint_domain_policies (user_id, group_id, name, domains_json) "
+                    "VALUES (?, ?, ?, ?)",
+                    (user["id"], group_id, name, json.dumps(domains, separators=(",", ":"))),
+                )
+                db.commit()
+                flash("Domain block policy created. Assigned agents will apply it on their next check-in.", "success")
+        return redirect(url_for("edr_xdr_dashboard"))
+
+    @app.post("/account/edr-xdr/policies/<int:policy_id>/delete")
+    @login_required
+    def delete_endpoint_domain_policy(policy_id):
+        if not validate_csrf():
+            abort(400)
+        user = get_current_user()
+        db = get_db()
+        result = db.execute(
+            "DELETE FROM endpoint_domain_policies WHERE id = ? AND user_id = ?",
+            (policy_id, user["id"]),
+        )
+        if not result.rowcount:
+            abort(404)
+        db.commit()
+        flash("Policy removed. Assigned online agents will remove its block entries at their next check-in.", "success")
+        return redirect(url_for("edr_xdr_dashboard"))
 
     @app.post("/account/agents/<int:agent_id>/revoke")
     @login_required
@@ -2210,7 +2422,8 @@ def create_app():
         db = get_db()
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         agent = db.execute(
-            "SELECT id, last_seen_at, platform FROM endpoint_agents WHERE token_hash = ? AND revoked_at IS NULL",
+            "SELECT id, user_id, group_id, last_seen_at, platform FROM endpoint_agents "
+            "WHERE token_hash = ? AND revoked_at IS NULL",
             (token_hash,),
         ).fetchone()
         if agent is None:
@@ -2420,6 +2633,8 @@ def create_app():
             if event["alert_level"]:
                 alerts_created += 1
 
+        desired_policy = _effective_domain_policy(db, agent["group_id"])
+        policy_ack = payload.get("policy_ack")
         update_fields = ["last_seen_at = CURRENT_TIMESTAMP"]
         update_parameters = []
         if agent_version:
@@ -2428,13 +2643,31 @@ def create_app():
         if "warning_channels" in payload:
             update_fields.append("warning_channels = ?")
             update_parameters.append(",".join(warning_channels))
+        if isinstance(policy_ack, dict):
+            ack_revision = policy_ack.get("revision")
+            ack_status = policy_ack.get("status")
+            ack_error = policy_ack.get("error", "")
+            if (ack_revision == desired_policy["revision"]
+                    and ack_status in {"applied", "error", "unsupported"}
+                    and isinstance(ack_error, str) and len(ack_error) <= 240
+                    and not any(ord(char) < 32 for char in ack_error)):
+                update_fields.extend(("policy_revision = ?", "policy_status = ?", "policy_error = ?"))
+                update_parameters.extend((ack_revision, ack_status, ack_error if ack_status == "error" else ""))
+                update_fields.append("policy_applied_at = " + ("CURRENT_TIMESTAMP" if ack_status == "applied" else "NULL"))
         update_parameters.append(agent["id"])
         db.execute(
             f"UPDATE endpoint_agents SET {', '.join(update_fields)} WHERE id = ?",
             tuple(update_parameters),
         )
         db.commit()
-        return jsonify({"accepted": accepted, "alerts_created": alerts_created})
+        return jsonify({
+            "accepted": accepted,
+            "alerts_created": alerts_created,
+            "policy": {
+                "revision": desired_policy["revision"],
+                "blocked_domains": desired_policy["blocked_domains"],
+            },
+        })
 
     @app.route("/tools/ip", methods=["GET", "POST"])
     def scan_ip():

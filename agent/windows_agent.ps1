@@ -16,17 +16,42 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.2.5'
+$AgentVersion = '1.3.0'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
 $tokenPath = Join-Path $stateDirectory 'windows-agent-token.dat'
 $installedScriptPath = Join-Path $stateDirectory 'windows-agent.ps1'
+$hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+$policyBegin = '# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY'
+$policyEnd = '# END CYBERSHIELD DOMAIN BLOCK POLICY'
 
 function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Remove-CyberShieldManagedDomainBlocks {
+    try {
+        $original = [System.IO.File]::ReadAllText($hostsPath)
+        $beginCount = [regex]::Matches($original, '(?m)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
+        $endCount = [regex]::Matches($original, '(?m)^# END CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
+        if ($beginCount -ne $endCount -or $beginCount -gt 1) {
+            Write-Warning 'CyberShield hosts-file markers are inconsistent; the hosts file was left unchanged.'
+            return
+        }
+        if (-not $beginCount) { return }
+        $pattern = '(?ms)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\r?\n.*?^# END CYBERSHIELD DOMAIN BLOCK POLICY\r?\n?'
+        $updated = [regex]::Replace($original, $pattern, '')
+        $temporaryPath = Join-Path (Split-Path -Parent $hostsPath) ('hosts.cybershield-' + [guid]::NewGuid().ToString('N') + '.tmp')
+        [System.IO.File]::WriteAllText($temporaryPath, $updated, [System.Text.UTF8Encoding]::new($false))
+        try { [System.IO.File]::Replace($temporaryPath, $hostsPath, $null) }
+        catch { Move-Item -LiteralPath $temporaryPath -Destination $hostsPath -Force }
+        finally { Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue }
+        try { Clear-DnsClientCache -ErrorAction Stop } catch { }
+    }
+    catch { Write-Warning ('Could not remove CyberShield-managed domain entries: ' + $_.Exception.Message) }
 }
 
 if ($StopBackground -or $UninstallBackground) {
@@ -38,6 +63,7 @@ if ($StopBackground -or $UninstallBackground) {
         Write-Host $(if ($UninstallBackground) { 'CyberShield background monitoring was uninstalled.' } else { 'CyberShield background monitoring was stopped.' }) -ForegroundColor Cyan
     }
     else { Write-Host 'The CyberShield background task is not installed.' -ForegroundColor Yellow }
+    Remove-CyberShieldManagedDomainBlocks
     if ($UninstallBackground) {
         Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $installedScriptPath -Force -ErrorAction SilentlyContinue
@@ -114,7 +140,7 @@ if ($InstallBackground) {
     exit 0
 }
 
-$state = @{ Cursors = @{} }
+$state = @{ Cursors = @{}; PolicyAck = $null }
 if (Test-Path -LiteralPath $statePath) {
     try {
         $loaded = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -124,6 +150,7 @@ if (Test-Path -LiteralPath $statePath) {
                 if ($null -ne $savedCursor) { $state.Cursors[$key] = [long]$savedCursor }
             }
         }
+        if ($loaded -and $loaded.PolicyAck) { $state.PolicyAck = $loaded.PolicyAck }
     }
     catch { Write-Warning 'Saved event cursor could not be read; it will be initialized again.' }
 }
@@ -171,10 +198,68 @@ function Get-EventDataFields {
     return $fields
 }
 
+function Update-CyberShieldDomainPolicy {
+    param($Policy)
+    if (-not $Policy) { return $null }
+    $revision = [string]$Policy.revision
+    if ($revision -notmatch '^[0-9a-f]{24}$') { return @{ revision = $revision; status = 'error'; error = 'Invalid policy revision.' } }
+    $domains = @($Policy.blocked_domains)
+    if ($domains.Count -gt 500) { return @{ revision = $revision; status = 'error'; error = 'Policy contains too many hostnames.' } }
+    $normalizedDomains = [System.Collections.Generic.List[string]]::new()
+    foreach ($value in $domains) {
+        $domain = ([string]$value).Trim().TrimEnd('.').ToLowerInvariant()
+        if (-not $domain -or $domain.Length -gt 253) { return @{ revision = $revision; status = 'error'; error = 'Invalid hostname in policy.' } }
+        $labels = $domain.Split('.')
+        if ($labels.Count -lt 2 -or $labels[-1].Length -lt 2) { return @{ revision = $revision; status = 'error'; error = 'Invalid hostname in policy.' } }
+        foreach ($label in $labels) {
+            if ($label.Length -gt 63 -or $label -notmatch '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$') {
+                return @{ revision = $revision; status = 'error'; error = 'Invalid hostname in policy.' }
+            }
+        }
+        $parsedIp = $null
+        if ([System.Net.IPAddress]::TryParse($domain, [ref]$parsedIp)) { return @{ revision = $revision; status = 'error'; error = 'Policy entries must be hostnames, not IP addresses.' } }
+        if (-not $normalizedDomains.Contains($domain)) { $normalizedDomains.Add($domain) }
+    }
+    try {
+        $original = [System.IO.File]::ReadAllText($hostsPath)
+        $beginCount = [regex]::Matches($original, '(?m)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
+        $endCount = [regex]::Matches($original, '(?m)^# END CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
+        if ($beginCount -ne $endCount -or $beginCount -gt 1) { throw 'Managed hosts-file markers are inconsistent; file left unchanged.' }
+        $pattern = '(?ms)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\r?\n.*?^# END CYBERSHIELD DOMAIN BLOCK POLICY\r?\n?'
+        $updated = [regex]::Replace($original, $pattern, '')
+        if ($normalizedDomains.Count -gt 0) {
+            if ($updated.Length -gt 0 -and -not $updated.EndsWith("`n")) { $updated += [Environment]::NewLine }
+            $updated += $policyBegin + [Environment]::NewLine
+            foreach ($domain in $normalizedDomains) {
+                $updated += "0.0.0.0 $domain" + [Environment]::NewLine
+                $updated += ":: $domain" + [Environment]::NewLine
+            }
+            $updated += $policyEnd + [Environment]::NewLine
+        }
+        if ($updated -cne $original) {
+            $temporaryPath = Join-Path (Split-Path -Parent $hostsPath) ('hosts.cybershield-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            [System.IO.File]::WriteAllText($temporaryPath, $updated, [System.Text.UTF8Encoding]::new($false))
+            try { [System.IO.File]::Replace($temporaryPath, $hostsPath, $null) }
+            catch { Move-Item -LiteralPath $temporaryPath -Destination $hostsPath -Force }
+            finally { Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue }
+            Clear-DnsClientCache -ErrorAction SilentlyContinue
+        }
+        return @{ revision = $revision; status = 'applied'; error = '' }
+    }
+    catch {
+        $message = ([string]$_.Exception.Message -replace '[\x00-\x1f]+', ' ').Trim()
+        if ($message.Length -gt 220) { $message = $message.Substring(0, 220) }
+        return @{ revision = $revision; status = 'error'; error = $message }
+    }
+}
+
 function Send-AgentBatch {
-    param([object[]]$Events, [string[]]$WarningChannels)
-    $body = @{ agent_version = $AgentVersion; warning_channels = @($WarningChannels); events = @($Events) } | ConvertTo-Json -Depth 5 -Compress
-    Invoke-RestMethod -Method Post -Uri $Endpoint -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 20 | Out-Null
+    param([object[]]$Events, [string[]]$WarningChannels, $PolicyAck)
+    $payload = @{ agent_version = $AgentVersion; warning_channels = @($WarningChannels); events = @($Events) }
+    if ($PolicyAck) { $payload.policy_ack = $PolicyAck }
+    $body = $payload | ConvertTo-Json -Depth 6 -Compress
+    $response = Invoke-RestMethod -Method Post -Uri $Endpoint -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 20
+    $script:state.PolicyAck = Update-CyberShieldDomainPolicy -Policy $response.policy
 }
 
 foreach ($channel in $channels) {
@@ -259,7 +344,7 @@ while ($true) {
 
     try {
         # Empty batches are heartbeats, allowing the dashboard to show the device as online.
-        Send-AgentBatch -Events $batch.ToArray() -WarningChannels $warningChannels.ToArray()
+        Send-AgentBatch -Events $batch.ToArray() -WarningChannels $warningChannels.ToArray() -PolicyAck $state.PolicyAck
         foreach ($key in $nextCursors.Keys) { $state.Cursors[$key] = $nextCursors[$key] }
         Save-AgentState
         if ($batch.Count -gt 0) { Write-Host "Sent $($batch.Count) selected event(s) at $(Get-Date -Format 'HH:mm:ss')." -ForegroundColor Green }

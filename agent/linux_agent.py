@@ -10,20 +10,25 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
 TOKEN_PATH = STATE_DIR / "device-token"
 STATE_PATH = STATE_DIR / "state.json"
 UNIT_PATH = Path("/etc/systemd/system/cybershield-agent.service")
+HOSTS_PATH = Path("/etc/hosts")
+POLICY_BEGIN = "# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY"
+POLICY_END = "# END CYBERSHIELD DOMAIN BLOCK POLICY"
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
 AUDIT_LOG_PATH = Path("/var/log/audit/audit.log")
 AUDIT_TYPE_IDS = {
@@ -109,7 +114,7 @@ def install():
         "[Unit]\nDescription=CyberShield Linux security event agent\nAfter=network-online.target systemd-journald.service\nWants=network-online.target\n\n"
         "[Service]\nType=simple\nExecStart=" + sys.executable + " " + str(SCRIPT_PATH) + " --run\n"
         "Restart=always\nRestartSec=10\nUser=root\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\n"
-        "ReadWritePaths=" + str(STATE_DIR) + "\nPrivateTmp=true\n\n[Install]\nWantedBy=multi-user.target\n"
+        "ReadWritePaths=" + str(STATE_DIR) + " /etc/hosts\nPrivateTmp=true\n\n[Install]\nWantedBy=multi-user.target\n"
     )
     secure_write(UNIT_PATH, unit, 0o644)
     subprocess.run(["systemctl", "daemon-reload"], check=True)
@@ -123,6 +128,7 @@ def install():
 def stop(uninstall=False):
     admin_required()
     subprocess.run(["systemctl", "disable", "--now", "cybershield-agent.service"], check=False)
+    clear_managed_domain_blocks()
     if uninstall:
         UNIT_PATH.unlink(missing_ok=True)
         subprocess.run(["systemctl", "daemon-reload"], check=False)
@@ -274,19 +280,98 @@ def read_audit_records(state):
 
 
 def send_batch(token, events, warnings):
-    body = json.dumps({"agent_version": VERSION, "warning_channels": warnings, "events": events}, separators=(",", ":")).encode()
+    global CURRENT_POLICY_ACK
+    payload = {"agent_version": VERSION, "warning_channels": warnings, "events": events}
+    if CURRENT_POLICY_ACK:
+        payload["policy_ack"] = CURRENT_POLICY_ACK
+    body = json.dumps(payload, separators=(",", ":")).encode()
     request = urllib.request.Request(ENDPOINT, data=body, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         if response.status < 200 or response.status >= 300:
             raise RuntimeError("Server returned HTTP " + str(response.status))
+        result = json.loads(response.read().decode("utf-8"))
+    policy = result.get("policy") if isinstance(result, dict) else None
+    CURRENT_POLICY_ACK = apply_domain_policy(policy)
+
+
+def apply_domain_policy(policy):
+    """Apply only validated exact hostnames in a clearly marked hosts-file block."""
+    if not isinstance(policy, dict):
+        return None
+    revision = policy.get("revision")
+    domains = policy.get("blocked_domains")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{24}", revision):
+        return {"revision": str(revision or "")[:24], "status": "error", "error": "Invalid policy revision."}
+    if not isinstance(domains, list) or len(domains) > 500:
+        return {"revision": revision, "status": "error", "error": "Invalid or oversized domain policy."}
+    normalized = []
+    label_pattern = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    for value in domains:
+        if not isinstance(value, str) or len(value) > 253:
+            return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
+        domain = value.lower().rstrip(".")
+        labels = domain.split(".")
+        if len(labels) < 2 or len(labels[-1]) < 2 or any(not label_pattern.fullmatch(label) for label in labels):
+            return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
+        if domain not in normalized:
+            normalized.append(domain)
+    try:
+        original = HOSTS_PATH.read_text(encoding="utf-8")
+        lines = original.splitlines()
+        begin_positions = [index for index, line in enumerate(lines) if line.strip() == POLICY_BEGIN]
+        end_positions = [index for index, line in enumerate(lines) if line.strip() == POLICY_END]
+        if len(begin_positions) != len(end_positions) or len(begin_positions) > 1:
+            raise RuntimeError("Managed hosts-file markers are inconsistent; file left unchanged.")
+        if not begin_positions and not normalized:
+            return {"revision": revision, "status": "applied", "error": ""}
+        if begin_positions:
+            start, end = begin_positions[0], end_positions[0]
+            if end < start:
+                raise RuntimeError("Managed hosts-file markers are inconsistent; file left unchanged.")
+            lines = lines[:start] + lines[end + 1:]
+        if normalized:
+            lines.extend([""] if lines and lines[-1] else [])
+            lines.append(POLICY_BEGIN)
+            for domain in normalized:
+                lines.append(f"0.0.0.0 {domain}")
+                lines.append(f":: {domain}")
+            lines.append(POLICY_END)
+        updated = "\n".join(lines).rstrip("\n") + "\n"
+        if updated != original:
+            file_stat = HOSTS_PATH.stat()
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=str(HOSTS_PATH.parent), delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(updated)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, stat.S_IMODE(file_stat.st_mode))
+            try:
+                os.chown(temporary, file_stat.st_uid, file_stat.st_gid)
+            except OSError:
+                pass
+            os.replace(temporary, HOSTS_PATH)
+        if shutil.which("resolvectl"):
+            subprocess.run(["resolvectl", "flush-caches"], timeout=5, capture_output=True)
+        return {"revision": revision, "status": "applied", "error": ""}
+    except Exception as error:
+        message = re.sub(r"[\x00-\x1f]+", " ", str(error)).strip()[:220]
+        return {"revision": revision, "status": "error", "error": message or "Policy application failed."}
+
+
+def clear_managed_domain_blocks():
+    result = apply_domain_policy({"revision": "0" * 24, "blocked_domains": []})
+    if result and result["status"] == "error":
+        print("Warning: could not clear managed domain blocks: " + result["error"], file=sys.stderr)
 
 
 def run():
+    global CURRENT_POLICY_ACK
     admin_required()
     if not TOKEN_PATH.is_file():
         raise SystemExit("Device token is missing. Reinstall the agent from CyberShield.")
     token = TOKEN_PATH.read_text(encoding="utf-8").strip()
     state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {"cursor": ""}
+    CURRENT_POLICY_ACK = state.get("policy_ack") if isinstance(state.get("policy_ack"), dict) else None
     cursor = state.get("cursor", "")
     print("CyberShield Linux agent running. Press Ctrl+C to stop the foreground process.")
     while True:
@@ -313,6 +398,7 @@ def run():
             cursor = next_cursor
             state.update(next_audit_state)
             state["cursor"] = cursor
+            state["policy_ack"] = CURRENT_POLICY_ACK
             secure_write(STATE_PATH, json.dumps(state))
             print(f"Sent {len(events)} selected event record(s); check-in successful.")
         except (OSError, urllib.error.URLError, urllib.error.HTTPError, RuntimeError) as error:

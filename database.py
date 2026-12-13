@@ -113,7 +113,30 @@ def init_db(app):
                 last_seen_at TEXT,
                 agent_version TEXT,
                 warning_channels TEXT NOT NULL DEFAULT '',
+                group_id INTEGER,
+                policy_revision TEXT,
+                policy_status TEXT NOT NULL DEFAULT 'pending',
+                policy_error TEXT NOT NULL DEFAULT '',
+                policy_applied_at TEXT,
                 revoked_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS endpoint_device_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_id, name)
+            );
+
+            CREATE TABLE IF NOT EXISTS endpoint_domain_policies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                group_id INTEGER NOT NULL REFERENCES endpoint_device_groups(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                domains_json TEXT NOT NULL DEFAULT '[]',
+                active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
 
             CREATE TABLE IF NOT EXISTS endpoint_events (
@@ -163,7 +186,16 @@ def init_db(app):
             if column not in endpoint_event_columns:
                 get_db().execute(f"ALTER TABLE endpoint_events ADD COLUMN {column} {sql_type}")
         endpoint_agent_columns = {row["name"] for row in get_db().execute("PRAGMA table_info(endpoint_agents)").fetchall()}
-        for column, sql_type in (("platform", "TEXT NOT NULL DEFAULT 'windows'"), ("agent_version", "TEXT"), ("warning_channels", "TEXT NOT NULL DEFAULT ''")):
+        for column, sql_type in (
+            ("platform", "TEXT NOT NULL DEFAULT 'windows'"),
+            ("agent_version", "TEXT"),
+            ("warning_channels", "TEXT NOT NULL DEFAULT ''"),
+            ("group_id", "INTEGER REFERENCES endpoint_device_groups(id) ON DELETE SET NULL"),
+            ("policy_revision", "TEXT"),
+            ("policy_status", "TEXT NOT NULL DEFAULT 'pending'"),
+            ("policy_error", "TEXT NOT NULL DEFAULT ''"),
+            ("policy_applied_at", "TEXT"),
+        ):
             if column not in endpoint_agent_columns:
                 get_db().execute(f"ALTER TABLE endpoint_agents ADD COLUMN {column} {sql_type}")
         get_db().commit()

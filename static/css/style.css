@@ -2034,6 +2034,11 @@ body.login-page.auth-screen .login-card .form-control:hover {
 .investigation-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 0 0 14px; }
 .investigation-filters label { display: grid; gap: 5px; min-width: 140px; color: #a9c4e6; font-size: .78rem; }
 .investigation-filters .investigation-search { flex: 1 1 260px; }
+.policy-create-form { align-items: end; padding: 12px; border: 1px solid rgba(83, 159, 226, .2); border-radius: 10px; background: rgba(11, 28, 51, .4); }
+.policy-create-form .policy-domains-field { flex: 1 1 100%; }
+.policy-create-form textarea { min-width: min(100%, 420px); resize: vertical; }
+.inline-group-form { display: flex; align-items: center; gap: 6px; min-width: 210px; }
+.inline-group-form .form-control { min-width: 120px; }
 .investigation-table { min-width: 1180px; }
 .investigation-evidence { margin-top: 6px; color: #9fdfff; }
 .investigation-evidence summary { cursor: pointer; font-size: .78rem; }
