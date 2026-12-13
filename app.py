@@ -1653,6 +1653,71 @@ def create_app():
     def agent_dashboard():
         return render_template("windows_dashboard.html", page_title="Agent dashboard")
 
+    @app.get("/account/edr-xdr")
+    @login_required
+    def edr_xdr_dashboard():
+        """Show a dedicated overview of real endpoint signals and policy readiness."""
+        user = get_current_user()
+        db = get_db()
+        agent_conditions = ["revoked_at IS NULL"]
+        agent_parameters = []
+        event_conditions = ["agents.revoked_at IS NULL"]
+        event_parameters = []
+        if user["role"] != "admin":
+            agent_conditions.append("user_id = ?")
+            agent_parameters.append(user["id"])
+            event_conditions.append("agents.user_id = ?")
+            event_parameters.append(user["id"])
+
+        agents = [dict(row) for row in db.execute(
+            "SELECT id, name, platform, last_seen_at, agent_version FROM endpoint_agents WHERE "
+            + " AND ".join(agent_conditions) + " ORDER BY name",
+            tuple(agent_parameters),
+        ).fetchall()]
+        for agent in agents:
+            agent["online"] = _agent_is_online(agent["last_seen_at"])
+        platform_counts = {
+            platform: {
+                "devices": sum(agent["platform"] == platform for agent in agents),
+                "online": sum(agent["platform"] == platform and agent["online"] for agent in agents),
+            }
+            for platform in ("windows", "linux", "macos")
+        }
+
+        if current_app.config.get("DATABASE_URL"):
+            event_conditions.append("events.created_at >= NOW() - INTERVAL '24 hours'")
+        else:
+            event_conditions.append("datetime(events.created_at) >= datetime('now', '-1 day')")
+        rows = db.execute(
+            "SELECT events.id, events.event_id, events.event_name, events.channel, events.alert_level, "
+            "events.alert_text, events.source_ip, events.destination_ip, events.created_at, "
+            "agents.name AS agent_name, agents.platform FROM endpoint_events AS events "
+            "JOIN endpoint_agents AS agents ON agents.id = events.agent_id WHERE "
+            + " AND ".join(event_conditions) + " ORDER BY events.created_at DESC, events.id DESC LIMIT 1000",
+            tuple(event_parameters),
+        ).fetchall()
+        signals = []
+        for row in rows:
+            mappings = mitre_attack_mappings(row["platform"], row["event_id"], row["event_name"], row["alert_text"])
+            if not row["alert_level"] and not mappings:
+                continue
+            signals.append(dict(row) | {
+                "severity": row["alert_level"] or "Info",
+                "mitre_attack": mappings,
+            })
+
+        return render_template(
+            "edr_xdr_dashboard.html",
+            page_title="EDR/XDR",
+            agents=agents,
+            platform_counts=platform_counts,
+            online_count=sum(agent["online"] for agent in agents),
+            signals=signals[:10],
+            signal_count=len(signals),
+            severity_counts={level: sum(item["severity"] == level for item in signals)
+                             for level in ("Critical", "High", "Medium", "Low", "Info")},
+        )
+
     @app.post("/account/agents/<int:agent_id>/revoke")
     @login_required
     def revoke_agent(agent_id):

@@ -34,7 +34,7 @@
           <a class="side-link {% if request.endpoint == 'analyze_uploaded_file' %}active{% endif %}" href="{{ url_for('analyze_uploaded_file') }}"><span>▤</span> File Analyzer</a>
           <a class="side-link {% if request.endpoint == 'analyze_log_text' %}active{% endif %}" href="{{ url_for('analyze_log_text') }}"><span>≋</span> Log Analysis</a>
           {% if current_user %}
-            <a class="side-link {% if request.endpoint in ['endpoint_investigation', 'save_endpoint_investigation_case'] %}active{% endif %}" href="{{ url_for('endpoint_investigation') }}"><span>⌕</span> EDR/XDR</a>
+            <a class="side-link {% if request.endpoint == 'edr_xdr_dashboard' %}active{% endif %}" href="{{ url_for('edr_xdr_dashboard') }}"><span>⌕</span> EDR/XDR</a>
             <a class="side-link {% if request.endpoint in ['agent_dashboard', 'agent_dashboard_data'] %}active{% endif %}" href="{{ url_for('agent_dashboard') }}"><span>▥</span> Agent dashboard</a>
             <a class="side-link {% if request.endpoint == 'manage_agents' %}active{% endif %}" href="{{ url_for('manage_agents') }}"><span>⌁</span> Agents</a>
             <a class="side-link {% if request.endpoint == 'alerts_history' %}active{% endif %}" href="{{ url_for('alerts_history') }}"><span>◷</span> Alerts &amp; History</a>
