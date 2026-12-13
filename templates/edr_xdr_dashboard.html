@@ -20,41 +20,28 @@
   </section>
 
   <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>Device groups</h3><p>Group devices to assign the same domain-block policy.</p></div></div>
-    <form method="post" action="{{ url_for('create_endpoint_device_group') }}" class="investigation-filters">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label>New group name<input class="form-control" name="name" maxlength="80" required placeholder="e.g. Lab computers"></label>
-      <button class="btn sign-in-button" type="submit">Create group</button>
-    </form>
-    <div class="table-responsive"><table class="data-table"><thead><tr><th>Group</th><th>Active devices</th></tr></thead><tbody>
-      {% for group in groups %}<tr><td>{{ group.name }}</td><td>{{ group.device_count }}</td></tr>{% else %}<tr><td colspan="2">No device groups yet.</td></tr>{% endfor %}
-    </tbody></table></div>
-  </section>
-
-  <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>Domain block policies</h3><p>Only exact hostnames are accepted. Add subdomains as separate entries.</p></div><span class="panel-tag">HOSTNAME BLOCKING</span></div>
-    {% if groups %}
+    <div class="panel-heading"><div><h3>Website block policies</h3><p>Create a rule for one device by entering hostnames to block.</p></div><span class="panel-tag">HOSTNAME BLOCKING</span></div>
+    {% if device_options %}
       <form method="post" action="{{ url_for('create_endpoint_domain_policy') }}" class="investigation-filters policy-create-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label>Policy name<input class="form-control" name="name" maxlength="80" required placeholder="e.g. Block social sites"></label>
-        <label>Assign to group<select class="form-control" name="group_id" required>{% for group in groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}</select></label>
-        <label class="policy-domains-field">Hostnames, one per line<textarea class="form-control" name="domains" rows="4" maxlength="3000" required placeholder="example.com&#10;www.example.com"></textarea></label>
-        <button class="btn sign-in-button" type="submit">Create and assign policy</button>
+        <label>Policy name<input class="form-control" name="name" maxlength="80" required placeholder="e.g. Block example site"></label>
+        <label>Device<select class="form-control" name="agent_id" required>{% for agent in device_options %}<option value="{{ agent.id }}">{{ agent.name }} · {{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(agent.platform, 'Unknown') }}</option>{% endfor %}</select></label>
+        <label class="policy-domains-field">Website hostnames, one per line<textarea class="form-control" name="domains" rows="4" maxlength="3000" required placeholder="example.com&#10;www.example.com"></textarea></label>
+        <button class="btn sign-in-button" type="submit">Create policy</button>
       </form>
-    {% else %}<p class="role-note left-note">Create a device group before adding a policy.</p>{% endif %}
-    <div class="table-responsive"><table class="data-table"><thead><tr><th>Policy</th><th>Group</th><th>Blocked hostnames</th><th>Action</th></tr></thead><tbody>
-      {% for policy in policies %}<tr><td>{{ policy.name }}</td><td>{{ policy.group_name }}</td><td>{{ policy.domains|join(', ') }}</td><td><form method="post" action="{{ url_for('delete_endpoint_domain_policy', policy_id=policy.id) }}" onsubmit="return confirm('Remove this policy? Devices will clear its managed host entries at their next check-in.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Remove</button></form></td></tr>{% else %}<tr><td colspan="4">No domain policies created yet.</td></tr>{% endfor %}
+    {% else %}<p class="role-note left-note">Create a device token in Manage agents before adding a policy.</p>{% endif %}
+    <div class="table-responsive"><table class="data-table"><thead><tr><th>Policy</th><th>Device</th><th>Blocked hostnames</th><th>Action</th></tr></thead><tbody>
+      {% for policy in policies %}<tr><td>{{ policy.name }}</td><td>{{ policy.agent_name }}</td><td>{{ policy.domains|join(', ') }}</td><td><form method="post" action="{{ url_for('delete_endpoint_domain_policy', policy_id=policy.id) }}" onsubmit="return confirm('Remove this policy? The selected device clears its managed host entries at its next check-in.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Remove</button></form></td></tr>{% else %}<tr><td colspan="4">No website policies created yet.</td></tr>{% endfor %}
     </tbody></table></div>
   </section>
 
   <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>Device assignment and policy status</h3><p>Agents poll for policy updates during their normal check-in.</p></div></div>
-    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Group</th><th>Policy status</th><th>Last applied</th></tr></thead><tbody>
+    <div class="panel-heading"><div><h3>Device policy status</h3><p>Each device receives only its own policies during normal agent check-in.</p></div></div>
+    <div class="table-responsive"><table class="data-table"><thead><tr><th>Device</th><th>Platform</th><th>Policy status</th><th>Last applied</th></tr></thead><tbody>
       {% for agent in agents %}<tr>
         <td>{{ agent.name }}</td><td>{{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(agent.platform, 'Unknown') }}</td>
-        <td>{% if agent.user_id == current_user.id %}<form method="post" action="{{ url_for('assign_endpoint_device_group', agent_id=agent.id) }}" class="inline-group-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-control" name="group_id" aria-label="Device group for {{ agent.name }}"><option value="">No group</option>{% for group in groups %}<option value="{{ group.id }}" {% if agent.group_id == group.id %}selected{% endif %}>{{ group.name }}</option>{% endfor %}</select><button class="clear-history-button" type="submit">Save</button></form>{% else %}{{ agent.group_name or 'No group' }}{% endif %}</td>
         <td>{{ agent.policy_delivery }}{% if agent.policy_error and agent.policy_delivery == 'Error' %}<br><small>{{ agent.policy_error }}</small>{% endif %}</td><td>{{ agent.policy_applied_at|ist_datetime if agent.policy_applied_at else 'Not applied' }}</td>
-      </tr>{% else %}<tr><td colspan="5">No enrolled devices yet.</td></tr>{% endfor %}
+      </tr>{% else %}<tr><td colspan="4">No enrolled devices yet.</td></tr>{% endfor %}
     </tbody></table></div>
   </section>
 
@@ -95,8 +82,8 @@
   </section>
 
   <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>How domain blocking works</h3><p>Policy delivery and enforcement notes.</p></div><span class="panel-tag">LIMITED DOMAIN BLOCKING</span></div>
-    <p class="role-note left-note">Supported agent versions apply exact hostnames through the operating system hosts file and report Applied or Error after check-in. This blocks those hostnames for normal system name resolution; it does not block URL paths, wildcard domains, IP-literal access, or guarantee control of browsers using encrypted DNS / DNS-over-HTTPS. DNS caching may delay the visible result. Removing a policy clears managed entries at the next agent check-in. If a device is offline or revoked, run that platform's local Stop command to clear entries; revoking access alone cannot send a removal policy. Do not use this as a substitute for a managed DNS gateway or full web filter.</p>
+    <div class="panel-heading"><div><h3>How website blocking works</h3><p>Policy delivery and enforcement notes.</p></div><span class="panel-tag">LIMITED DOMAIN BLOCKING</span></div>
+    <p class="role-note left-note">Supported agent versions apply exact hostnames through the operating system hosts file and report Applied or Error after check-in. This blocks those hostnames for normal system name resolution; it does not block URL paths, wildcard domains, IP-literal access, or guarantee control of browsers using encrypted DNS / DNS-over-HTTPS. It cannot block specific page content. DNS caching may delay the visible result. Removing a policy clears managed entries at the next agent check-in. If a device is offline or revoked, run that platform's local Stop command to clear entries; revoking access alone cannot send a removal policy. Do not use this as a substitute for a managed DNS gateway or full web filter.</p>
   </section>
   <p class="scanner-privacy-note">Detection candidates are based on received agent events and configured rules. They are not a complete antivirus verdict or proof of compromise. Verify source evidence before taking action.</p>
 {% endblock %}

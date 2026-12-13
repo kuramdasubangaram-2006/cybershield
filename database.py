@@ -113,7 +113,6 @@ def init_db(app):
                 last_seen_at TEXT,
                 agent_version TEXT,
                 warning_channels TEXT NOT NULL DEFAULT '',
-                group_id INTEGER,
                 policy_revision TEXT,
                 policy_status TEXT NOT NULL DEFAULT 'pending',
                 policy_error TEXT NOT NULL DEFAULT '',
@@ -121,18 +120,10 @@ def init_db(app):
                 revoked_at TEXT
             );
 
-            CREATE TABLE IF NOT EXISTS endpoint_device_groups (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(user_id, name)
-            );
-
             CREATE TABLE IF NOT EXISTS endpoint_domain_policies (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                group_id INTEGER NOT NULL REFERENCES endpoint_device_groups(id) ON DELETE CASCADE,
+                agent_id INTEGER NOT NULL REFERENCES endpoint_agents(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 domains_json TEXT NOT NULL DEFAULT '[]',
                 active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
@@ -175,6 +166,31 @@ def init_db(app):
                 ON endpoint_events(agent_id, event_id, source_ip, created_at);
             """
         )
+        policy_columns = {row["name"] for row in get_db().execute("PRAGMA table_info(endpoint_domain_policies)").fetchall()}
+        if "group_id" in policy_columns and "agent_id" not in policy_columns:
+            # Upgrade an earlier local draft by copying each group rule to its active devices.
+            get_db().execute("ALTER TABLE endpoint_domain_policies RENAME TO endpoint_domain_policies_group_legacy")
+            get_db().execute(
+                "CREATE TABLE endpoint_domain_policies ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+                "agent_id INTEGER NOT NULL REFERENCES endpoint_agents(id) ON DELETE CASCADE, "
+                "name TEXT NOT NULL, domains_json TEXT NOT NULL DEFAULT '[]', "
+                "active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+            )
+            get_db().execute(
+                "INSERT INTO endpoint_domain_policies (user_id, agent_id, name, domains_json, active, created_at) "
+                "SELECT policies.user_id, agents.id, policies.name, policies.domains_json, policies.active, policies.created_at "
+                "FROM endpoint_domain_policies_group_legacy AS policies "
+                "JOIN endpoint_agents AS agents ON agents.group_id = policies.group_id "
+                "AND agents.user_id = policies.user_id AND agents.revoked_at IS NULL"
+            )
+            get_db().execute("DROP TABLE endpoint_domain_policies_group_legacy")
+        get_db().execute(
+            "CREATE INDEX IF NOT EXISTS endpoint_domain_policies_agent_idx "
+            "ON endpoint_domain_policies(agent_id, active)"
+        )
         endpoint_event_columns = {row["name"] for row in get_db().execute("PRAGMA table_info(endpoint_events)").fetchall()}
         for column, sql_type in (
             ("source_port", "INTEGER"),
@@ -190,7 +206,6 @@ def init_db(app):
             ("platform", "TEXT NOT NULL DEFAULT 'windows'"),
             ("agent_version", "TEXT"),
             ("warning_channels", "TEXT NOT NULL DEFAULT ''"),
-            ("group_id", "INTEGER REFERENCES endpoint_device_groups(id) ON DELETE SET NULL"),
             ("policy_revision", "TEXT"),
             ("policy_status", "TEXT NOT NULL DEFAULT 'pending'"),
             ("policy_error", "TEXT NOT NULL DEFAULT ''"),
