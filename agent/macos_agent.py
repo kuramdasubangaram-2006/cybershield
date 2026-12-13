@@ -23,16 +23,26 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 APP_DIR = Path("/Library/Application Support/CyberShield")
 SCRIPT_PATH = APP_DIR / "macos_agent.py"
 TOKEN_PATH = APP_DIR / "device-token"
 STATE_PATH = APP_DIR / "state.json"
+CATEGORY_CACHE_PATH = APP_DIR / "category-domain-cache.json"
 LOG_DIR = APP_DIR / "logs"
 PLIST_PATH = Path("/Library/LaunchDaemons/com.cybershield.agent.plist")
 HOSTS_PATH = Path("/etc/hosts")
 POLICY_BEGIN = "# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY"
 POLICY_END = "# END CYBERSHIELD DOMAIN BLOCK POLICY"
+MAX_POLICY_DOMAINS = 160000
+CATEGORY_CACHE_TTL = 24 * 60 * 60
+CATEGORY_CACHE_MAX_STALE = 30 * 24 * 60 * 60
+CATEGORY_FEEDS = {
+    "adult": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw-onlydomains.txt",
+    "browser_games": "https://raw.githubusercontent.com/dkorunic/browser-games-blocklist/main/hosts.txt",
+    "youtube": "https://blocklistproject.github.io/Lists/youtube.txt",
+}
+LAST_POLICY_ATTEMPT = 0.0
 AUDITPIPE_PATH = "/dev/auditpipe"
 PRAUDIT_PATH = "/usr/sbin/praudit"
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
@@ -293,7 +303,7 @@ def collect_bsm(auditpipe, event_names):
 
 
 def send_batch(token, events, warnings):
-    global CURRENT_POLICY_ACK
+    global CURRENT_POLICY_ACK, LAST_POLICY_ATTEMPT
     payload = {"agent_version": VERSION, "warning_channels": warnings, "events": events}
     if CURRENT_POLICY_ACK:
         payload["policy_ack"] = CURRENT_POLICY_ACK
@@ -304,20 +314,113 @@ def send_batch(token, events, warnings):
             raise RuntimeError("Server returned HTTP " + str(response.status))
         result = json.loads(response.read().decode("utf-8"))
     policy = result.get("policy") if isinstance(result, dict) else None
-    CURRENT_POLICY_ACK = apply_domain_policy(policy)
+    if isinstance(policy, dict):
+        revision = policy.get("revision")
+        ack = CURRENT_POLICY_ACK or {}
+        same_policy = ack.get("revision") == revision
+        retry_wait = 0 if ack.get("status") == "unsupported" else 300 if ack.get("status") == "error" else CATEGORY_CACHE_TTL
+        if not (same_policy and time.time() - LAST_POLICY_ATTEMPT < retry_wait):
+            CURRENT_POLICY_ACK = apply_domain_policy(policy)
+            LAST_POLICY_ATTEMPT = time.time()
+
+
+def _valid_category_domain(value):
+    value = value.lower().rstrip(".")
+    labels = value.split(".")
+    pattern = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    excluded = (".localhost", ".local", ".invalid", ".test", ".arpa")
+    return (
+        len(value) <= 253 and len(labels) >= 2 and len(labels[-1]) >= 2
+        and all(pattern.fullmatch(label) for label in labels)
+        and not value.endswith(excluded)
+        and value not in {"cybershield-kb.onrender.com", "onrender.com"}
+    )
+
+
+def _parse_category_feed(body):
+    domains = set()
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", "!", "[", "@@")):
+            continue
+        if line.startswith("||"):
+            candidate = re.split(r"[\^$/*]", line[2:], maxsplit=1)[0]
+        else:
+            parts = line.split()
+            if len(parts) > 1 and parts[0] in {"0.0.0.0", "127.0.0.1", "::", "::1"}:
+                candidate = parts[1]
+            elif len(parts) == 1:
+                candidate = parts[0]
+            else:
+                continue
+        candidate = candidate.strip().lower().rstrip(".")
+        if _valid_category_domain(candidate):
+            domains.add(candidate)
+        if len(domains) > MAX_POLICY_DOMAINS:
+            raise ValueError("Category feed exceeds the device domain limit.")
+    if not domains:
+        raise ValueError("Category feed contained no valid hostnames.")
+    return sorted(domains)
+
+
+def load_category_domains(categories):
+    if not categories:
+        return [], []
+    if len(categories) > len(CATEGORY_FEEDS) or any(category not in CATEGORY_FEEDS for category in categories):
+        raise ValueError("Unsupported website category in policy.")
+    try:
+        cache = json.loads(CATEGORY_CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        cache = {}
+    cache = cache if isinstance(cache, dict) else {}
+    now = time.time()
+    combined = set()
+    stale = []
+    cache_changed = False
+    for category in categories:
+        entry = cache.get(category) if isinstance(cache.get(category), dict) else {}
+        domains = entry.get("domains") if isinstance(entry.get("domains"), list) else []
+        try:
+            age = max(0, now - float(entry.get("fetched_at", 0)))
+        except (TypeError, ValueError):
+            age = CATEGORY_CACHE_MAX_STALE + 1
+        if age >= CATEGORY_CACHE_TTL:
+            try:
+                request = urllib.request.Request(CATEGORY_FEEDS[category], headers={"User-Agent": "CyberShield-WebFilter/1.0"})
+                with urllib.request.urlopen(request, timeout=25) as response:
+                    body = response.read(20 * 1024 * 1024 + 1)
+                if len(body) > 20 * 1024 * 1024:
+                    raise ValueError("Category feed exceeds the 20 MB download limit.")
+                domains = _parse_category_feed(body.decode("utf-8", errors="replace"))
+                cache[category] = {"fetched_at": now, "domains": domains}
+                cache_changed = True
+                age = 0
+            except (OSError, ValueError, urllib.error.URLError) as error:
+                if not domains or age > CATEGORY_CACHE_MAX_STALE:
+                    raise RuntimeError(f"Could not refresh {category} category list and no usable cached copy exists.") from error
+                stale.append(category)
+        for domain in domains:
+            if isinstance(domain, str) and _valid_category_domain(domain):
+                combined.add(domain)
+            if len(combined) > MAX_POLICY_DOMAINS:
+                raise ValueError("Combined category feeds exceed the device domain limit.")
+    if cache_changed:
+        secure_write(CATEGORY_CACHE_PATH, json.dumps(cache, separators=(",", ":")), 0o600)
+    return sorted(combined), stale
 
 
 def apply_domain_policy(policy):
-    """Apply only validated exact hostnames in a clearly marked hosts-file block."""
+    """Apply exact hostnames and selected cached category feeds to the managed hosts block."""
     if not isinstance(policy, dict):
         return None
     revision = policy.get("revision")
     domains = policy.get("blocked_domains")
+    categories = policy.get("blocked_categories", [])
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{24}", revision):
         return {"revision": str(revision or "")[:24], "status": "error", "error": "Invalid policy revision."}
-    if not isinstance(domains, list) or len(domains) > 500:
+    if not isinstance(domains, list) or len(domains) > 500 or not isinstance(categories, list):
         return {"revision": revision, "status": "error", "error": "Invalid or oversized domain policy."}
-    normalized = []
+    normalized = set()
     label_pattern = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     for value in domains:
         if not isinstance(value, str) or len(value) > 253:
@@ -326,8 +429,16 @@ def apply_domain_policy(policy):
         labels = domain.split(".")
         if len(labels) < 2 or len(labels[-1]) < 2 or any(not label_pattern.fullmatch(label) for label in labels):
             return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
-        if domain not in normalized:
-            normalized.append(domain)
+        normalized.add(domain)
+    try:
+        category_domains, stale_categories = load_category_domains(categories)
+    except (OSError, RuntimeError, ValueError) as error:
+        message = re.sub(r"[\x00-\x1f]+", " ", str(error)).strip()[:220]
+        return {"revision": revision, "status": "error", "error": message or "Category list could not be loaded."}
+    for domain in category_domains:
+        normalized.add(domain)
+    if len(normalized) > MAX_POLICY_DOMAINS:
+        return {"revision": revision, "status": "error", "error": "Selected categories exceed the 160,000-domain device limit."}
     try:
         original = HOSTS_PATH.read_text(encoding="utf-8")
         lines = original.splitlines()
@@ -336,7 +447,9 @@ def apply_domain_policy(policy):
         if len(begin_positions) != len(end_positions) or len(begin_positions) > 1:
             raise RuntimeError("Managed hosts-file markers are inconsistent; file left unchanged.")
         if not begin_positions and not normalized:
-            return {"revision": revision, "status": "applied", "error": ""}
+            status = "error" if stale_categories else "applied"
+            error_text = "Category source unavailable; using cached list: " + ", ".join(stale_categories) if stale_categories else ""
+            return {"revision": revision, "status": status, "error": error_text[:220]}
         if begin_positions:
             start, end = begin_positions[0], end_positions[0]
             if end < start:
@@ -345,7 +458,7 @@ def apply_domain_policy(policy):
         if normalized:
             lines.extend([""] if lines and lines[-1] else [])
             lines.append(POLICY_BEGIN)
-            for domain in normalized:
+            for domain in sorted(normalized):
                 lines.append(f"0.0.0.0 {domain}")
                 lines.append(f":: {domain}")
             lines.append(POLICY_END)
@@ -365,7 +478,9 @@ def apply_domain_policy(policy):
             os.replace(temporary, HOSTS_PATH)
         if shutil.which("dscacheutil"):
             subprocess.run(["dscacheutil", "-flushcache"], timeout=5, capture_output=True)
-        return {"revision": revision, "status": "applied", "error": ""}
+        status = "error" if stale_categories else "applied"
+        error_text = "Category source unavailable; using cached list: " + ", ".join(stale_categories) if stale_categories else ""
+        return {"revision": revision, "status": status, "error": error_text[:220]}
     except Exception as error:
         message = re.sub(r"[\x00-\x1f]+", " ", str(error)).strip()[:220]
         return {"revision": revision, "status": "error", "error": message or "Policy application failed."}

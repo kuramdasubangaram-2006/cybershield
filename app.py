@@ -914,14 +914,65 @@ def _normalize_policy_domains(value):
     return domains
 
 
+WEB_FILTER_CATEGORIES = {
+    "adult": {
+        "label": "Adult / NSFW sites",
+        "scope": "Known adult-content domains; domain-list coverage only.",
+        "source": "https://github.com/hagezi/dns-blocklists",
+        "feed": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw-onlydomains.txt",
+    },
+    "browser_games": {
+        "label": "Browser game sites",
+        "scope": "Casual browser-game portals, not PC or console game launchers.",
+        "source": "https://github.com/dkorunic/browser-games-blocklist",
+        "feed": "https://raw.githubusercontent.com/dkorunic/browser-games-blocklist/main/hosts.txt",
+    },
+    "youtube": {
+        "label": "Entertainment video (YouTube domains)",
+        "scope": "YouTube domains only; this does not classify other entertainment sites or individual videos.",
+        "source": "https://github.com/blocklistproject/Lists",
+        "feed": "https://blocklistproject.github.io/Lists/youtube.txt",
+    },
+}
+CATEGORY_CAPABLE_AGENT_VERSIONS = {"windows": (1, 4, 0), "linux": (1, 4, 0), "macos": (1, 3, 0)}
+
+
+def _agent_supports_categories(platform, version):
+    required = CATEGORY_CAPABLE_AGENT_VERSIONS.get(str(platform or "").lower())
+    if not required or not isinstance(version, str):
+        return False
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
+    return bool(match and tuple(int(part) for part in match.groups()) >= required)
+
+
+def _normalize_policy_categories(values):
+    if values is None:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("Choose supported website categories.")
+    categories = []
+    for value in values:
+        category = str(value).strip().lower()
+        if not category:
+            continue
+        if category not in WEB_FILTER_CATEGORIES:
+            raise ValueError("One or more website categories are not supported.")
+        if category not in categories:
+            categories.append(category)
+    return categories
+
+
 def _effective_domain_policy(db, agent_id):
     policies = db.execute(
-        "SELECT id, domains_json FROM endpoint_domain_policies "
+        "SELECT id, domains_json, categories_json FROM endpoint_domain_policies "
         "WHERE agent_id = ? AND active = TRUE ORDER BY id",
         (agent_id,),
     ).fetchall()
     entries = []
     domains = []
+    categories = []
     for policy in policies:
         try:
             policy_domains = json.loads(policy["domains_json"])
@@ -929,14 +980,23 @@ def _effective_domain_policy(db, agent_id):
             policy_domains = []
         if not isinstance(policy_domains, list):
             policy_domains = []
+        try:
+            policy_categories = json.loads(policy["categories_json"] or "[]")
+        except (TypeError, json.JSONDecodeError):
+            policy_categories = []
+        if not isinstance(policy_categories, list):
+            policy_categories = []
         for domain in policy_domains:
             if isinstance(domain, str) and domain not in domains:
                 domains.append(domain)
-        entries.append({"id": policy["id"], "domains": policy_domains})
+        for category in policy_categories:
+            if category in WEB_FILTER_CATEGORIES and category not in categories:
+                categories.append(category)
+        entries.append({"id": policy["id"], "domains": policy_domains, "categories": policy_categories})
     revision = hashlib.sha256(
         json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()[:24]
-    return {"revision": revision, "blocked_domains": domains}
+    return {"revision": revision, "blocked_domains": domains, "blocked_categories": categories}
 
 
 def _agent_spl_filter(query, is_admin, record_id_expression):
@@ -1740,10 +1800,17 @@ def create_app():
         for agent in agents:
             agent["online"] = _agent_is_online(agent["last_seen_at"])
             desired_policy = _effective_domain_policy(db, agent["id"])
+            category_upgrade_needed = bool(desired_policy["blocked_categories"]) and not _agent_supports_categories(
+                agent["platform"], agent["agent_version"]
+            )
+            if category_upgrade_needed:
+                agent["policy_error"] = "Download and install the latest agent from Manage agents to enable category filtering."
             agent["policy_delivery"] = (
+                "Upgrade required" if category_upgrade_needed
+                else
                 "Applied" if agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]
                 else "Error" if agent["policy_status"] == "error" and agent["policy_revision"] == desired_policy["revision"]
-                else "No policy" if not desired_policy["blocked_domains"] and not agent["policy_revision"]
+                else "No policy" if not desired_policy["blocked_domains"] and not desired_policy["blocked_categories"] and not agent["policy_revision"]
                 else "Pending"
             )
             if agent["user_id"] != user["id"]:
@@ -1757,7 +1824,8 @@ def create_app():
         }
 
         policies = [dict(row) for row in db.execute(
-            "SELECT policies.id, policies.name, policies.agent_id, policies.domains_json, policies.created_at, "
+            "SELECT policies.id, policies.name, policies.agent_id, policies.domains_json, "
+            "policies.categories_json, policies.created_at, "
             "agents.name AS agent_name FROM endpoint_domain_policies AS policies "
             "JOIN endpoint_agents AS agents ON agents.id = policies.agent_id "
             "WHERE policies.user_id = ? ORDER BY policies.id DESC",
@@ -1768,6 +1836,10 @@ def create_app():
                 policy["domains"] = json.loads(policy["domains_json"])
             except (TypeError, json.JSONDecodeError):
                 policy["domains"] = []
+            try:
+                policy["categories"] = json.loads(policy["categories_json"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                policy["categories"] = []
         return render_template(
             "edr_xdr_dashboard.html",
             page_title="Web Filtering",
@@ -1775,6 +1847,7 @@ def create_app():
             platform_counts=platform_counts,
             device_options=[agent for agent in agents if agent["user_id"] == user["id"]],
             policies=policies,
+            web_filter_categories=WEB_FILTER_CATEGORIES,
         )
 
     @app.post("/account/edr-xdr/policies")
@@ -1794,7 +1867,11 @@ def create_app():
             flash("Choose a device for this policy.", "error")
         else:
             try:
-                domains = _normalize_policy_domains(request.form.get("domains", ""))
+                raw_domains = request.form.get("domains", "")
+                domains = _normalize_policy_domains(raw_domains) if raw_domains.strip() else []
+                categories = _normalize_policy_categories(request.form.getlist("categories"))
+                if not domains and not categories:
+                    raise ValueError("Enter at least one hostname or choose a category.")
             except ValueError as error:
                 flash(str(error), "error")
             else:
@@ -1813,12 +1890,13 @@ def create_app():
                     flash("A device can have at most 10 active domain policies.", "error")
                     return redirect(url_for("edr_xdr_dashboard"))
                 db.execute(
-                    "INSERT INTO endpoint_domain_policies (user_id, agent_id, name, domains_json) "
-                    "VALUES (?, ?, ?, ?)",
-                    (user["id"], agent_id, name, json.dumps(domains, separators=(",", ":"))),
+                    "INSERT INTO endpoint_domain_policies "
+                    "(user_id, agent_id, name, domains_json, categories_json) VALUES (?, ?, ?, ?, ?)",
+                    (user["id"], agent_id, name, json.dumps(domains, separators=(",", ":")),
+                     json.dumps(categories, separators=(",", ":"))),
                 )
                 db.commit()
-                flash("Domain block policy created. The selected device will apply it on its next check-in.", "success")
+                flash("Web-filter policy created. The selected device will apply it on its next check-in.", "success")
         return redirect(url_for("edr_xdr_dashboard"))
 
     @app.post("/account/edr-xdr/policies/<int:policy_id>/delete")
@@ -2543,6 +2621,12 @@ def create_app():
 
         desired_policy = _effective_domain_policy(db, agent["id"])
         policy_ack = payload.get("policy_ack")
+        if desired_policy["blocked_categories"] and not _agent_supports_categories(
+            agent["platform"], agent_version or agent["agent_version"]
+        ) and isinstance(policy_ack, dict) and policy_ack.get("revision") == desired_policy["revision"]:
+            policy_ack = dict(policy_ack)
+            policy_ack["status"] = "unsupported"
+            policy_ack["error"] = "Update the device agent to enable category filtering."
         update_fields = ["last_seen_at = CURRENT_TIMESTAMP"]
         update_parameters = []
         if agent_version:
@@ -2574,6 +2658,7 @@ def create_app():
             "policy": {
                 "revision": desired_policy["revision"],
                 "blocked_domains": desired_policy["blocked_domains"],
+                "blocked_categories": desired_policy["blocked_categories"],
             },
         })
 

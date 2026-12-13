@@ -16,15 +16,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.3.0'
+$AgentVersion = '1.4.0'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
+$categoryCachePath = Join-Path $stateDirectory 'category-domain-cache.json'
 $tokenPath = Join-Path $stateDirectory 'windows-agent-token.dat'
 $installedScriptPath = Join-Path $stateDirectory 'windows-agent.ps1'
 $hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $policyBegin = '# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY'
 $policyEnd = '# END CYBERSHIELD DOMAIN BLOCK POLICY'
+$maxPolicyDomains = 160000
+$categoryCacheTtlSeconds = 86400
+$categoryCacheMaxStaleSeconds = 2592000
+$categoryFeedMap = @{
+    adult = 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/nsfw-onlydomains.txt'
+    browser_games = 'https://raw.githubusercontent.com/dkorunic/browser-games-blocklist/main/hosts.txt'
+    youtube = 'https://blocklistproject.github.io/Lists/youtube.txt'
+}
 
 function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -140,7 +149,7 @@ if ($InstallBackground) {
     exit 0
 }
 
-$state = @{ Cursors = @{}; PolicyAck = $null }
+$state = @{ Cursors = @{}; PolicyAck = $null; PolicyLastAttemptUtc = $null }
 if (Test-Path -LiteralPath $statePath) {
     try {
         $loaded = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -151,6 +160,7 @@ if (Test-Path -LiteralPath $statePath) {
             }
         }
         if ($loaded -and $loaded.PolicyAck) { $state.PolicyAck = $loaded.PolicyAck }
+        if ($loaded -and $loaded.PolicyLastAttemptUtc) { $state.PolicyLastAttemptUtc = [string]$loaded.PolicyLastAttemptUtc }
     }
     catch { Write-Warning 'Saved event cursor could not be read; it will be initialized again.' }
 }
@@ -198,14 +208,92 @@ function Get-EventDataFields {
     return $fields
 }
 
+function Test-CyberShieldCategoryDomain {
+    param([string]$Domain)
+    $value = $Domain.Trim().TrimEnd('.').ToLowerInvariant()
+    if ($value.Length -gt 253 -or $value -notmatch '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$') { return $false }
+    if ($value -match '\.(localhost|local|invalid|test|arpa)$' -or $value -in @('cybershield-kb.onrender.com', 'onrender.com')) { return $false }
+    return $true
+}
+
+function ConvertFrom-CyberShieldCategoryFeed {
+    param([string]$Text)
+    $domains = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($rawLine in ($Text -split "`r?`n")) {
+        $line = $rawLine.Trim()
+        if (-not $line -or $line.StartsWith('#') -or $line.StartsWith('!') -or $line.StartsWith('[') -or $line.StartsWith('@@')) { continue }
+        if ($line.StartsWith('||')) {
+            $candidate = ($line.Substring(2) -split '[\^$/*]', 2)[0]
+        } else {
+            $parts = $line -split '\s+'
+            if ($parts.Count -gt 1 -and $parts[0] -in @('0.0.0.0', '127.0.0.1', '::', '::1')) { $candidate = $parts[1] }
+            elseif ($parts.Count -eq 1) { $candidate = $parts[0] }
+            else { continue }
+        }
+        $candidate = ([string]$candidate).Trim().TrimEnd('.').ToLowerInvariant()
+        if (Test-CyberShieldCategoryDomain -Domain $candidate) { [void]$domains.Add($candidate) }
+        if ($domains.Count -gt $maxPolicyDomains) { throw 'Category feed exceeds the device domain limit.' }
+    }
+    if (-not $domains.Count) { throw 'Category feed contained no valid hostnames.' }
+    return @($domains)
+}
+
+function Get-CyberShieldCategoryDomains {
+    param([string[]]$Categories)
+    if (-not $Categories -or $Categories.Count -eq 0) { return @{ Domains = @(); Stale = @() } }
+    $cache = @{}
+    if (Test-Path -LiteralPath $categoryCachePath) {
+        try {
+            $loadedCache = Get-Content -LiteralPath $categoryCachePath -Raw | ConvertFrom-Json
+            foreach ($property in $loadedCache.PSObject.Properties) { $cache[$property.Name] = $property.Value }
+        } catch { $cache = @{} }
+    }
+    $combined = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $stale = [System.Collections.Generic.List[string]]::new()
+    $cacheChanged = $false
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    foreach ($category in $Categories) {
+        if (-not $categoryFeedMap.ContainsKey($category)) { throw 'Unsupported website category in policy.' }
+        $entry = if ($cache.ContainsKey($category)) { $cache[$category] } else { $null }
+        $cachedDomains = if ($entry -and $entry.domains) { @($entry.domains) } else { @() }
+        $age = if ($entry -and $entry.fetched_at) { [Math]::Max(0, $now - [long]$entry.fetched_at) } else { $categoryCacheMaxStaleSeconds + 1 }
+        if ($age -ge $categoryCacheTtlSeconds) {
+            try {
+                $response = Invoke-WebRequest -Uri $categoryFeedMap[$category] -TimeoutSec 25 -UseBasicParsing -Headers @{ 'User-Agent' = 'CyberShield-WebFilter/1.0' }
+                $text = [string]$response.Content
+                if ($text.Length -gt 20MB) { throw 'Category feed exceeds the 20 MB download limit.' }
+                $freshDomains = @(ConvertFrom-CyberShieldCategoryFeed -Text $text)
+                $entry = @{ fetched_at = $now; domains = $freshDomains }
+                $cache[$category] = $entry
+                $cachedDomains = $freshDomains
+                $cacheChanged = $true
+            } catch {
+                if (-not $cachedDomains.Count -or $age -gt $categoryCacheMaxStaleSeconds) { throw "Could not refresh $category category list and no usable cached copy exists." }
+                $stale.Add($category)
+            }
+        }
+        foreach ($domain in $cachedDomains) {
+            if (Test-CyberShieldCategoryDomain -Domain ([string]$domain)) { [void]$combined.Add(([string]$domain).ToLowerInvariant()) }
+            if ($combined.Count -gt $maxPolicyDomains) { throw 'Combined category feeds exceed the device domain limit.' }
+        }
+    }
+    if ($cacheChanged) {
+        $temporaryPath = "$categoryCachePath.tmp"
+        $cache | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $temporaryPath -Encoding utf8
+        Move-Item -LiteralPath $temporaryPath -Destination $categoryCachePath -Force
+    }
+    return @{ Domains = @($combined); Stale = @($stale.ToArray()) }
+}
+
 function Update-CyberShieldDomainPolicy {
     param($Policy)
     if (-not $Policy) { return $null }
     $revision = [string]$Policy.revision
     if ($revision -notmatch '^[0-9a-f]{24}$') { return @{ revision = $revision; status = 'error'; error = 'Invalid policy revision.' } }
     $domains = @($Policy.blocked_domains)
+    $categories = @($Policy.blocked_categories)
     if ($domains.Count -gt 500) { return @{ revision = $revision; status = 'error'; error = 'Policy contains too many hostnames.' } }
-    $normalizedDomains = [System.Collections.Generic.List[string]]::new()
+    $normalizedDomains = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($value in $domains) {
         $domain = ([string]$value).Trim().TrimEnd('.').ToLowerInvariant()
         if (-not $domain -or $domain.Length -gt 253) { return @{ revision = $revision; status = 'error'; error = 'Invalid hostname in policy.' } }
@@ -218,8 +306,20 @@ function Update-CyberShieldDomainPolicy {
         }
         $parsedIp = $null
         if ([System.Net.IPAddress]::TryParse($domain, [ref]$parsedIp)) { return @{ revision = $revision; status = 'error'; error = 'Policy entries must be hostnames, not IP addresses.' } }
-        if (-not $normalizedDomains.Contains($domain)) { $normalizedDomains.Add($domain) }
+        [void]$normalizedDomains.Add($domain)
     }
+    try {
+        $categoryResult = Get-CyberShieldCategoryDomains -Categories $categories
+        foreach ($domain in $categoryResult.Domains) {
+            [void]$normalizedDomains.Add($domain)
+        }
+    }
+    catch {
+        $message = ([string]$_.Exception.Message -replace '[\x00-\x1f]+', ' ').Trim()
+        if ($message.Length -gt 220) { $message = $message.Substring(0, 220) }
+        return @{ revision = $revision; status = 'error'; error = $message }
+    }
+    if ($normalizedDomains.Count -gt $maxPolicyDomains) { return @{ revision = $revision; status = 'error'; error = 'Selected categories exceed the 160,000-domain device limit.' } }
     try {
         $original = [System.IO.File]::ReadAllText($hostsPath)
         $beginCount = [regex]::Matches($original, '(?m)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
@@ -227,15 +327,24 @@ function Update-CyberShieldDomainPolicy {
         if ($beginCount -ne $endCount -or $beginCount -gt 1) { throw 'Managed hosts-file markers are inconsistent; file left unchanged.' }
         $pattern = '(?ms)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\r?\n.*?^# END CYBERSHIELD DOMAIN BLOCK POLICY\r?\n?'
         $updated = [regex]::Replace($original, $pattern, '')
+        $builder = [System.Text.StringBuilder]::new()
+        [void]$builder.Append($updated)
         if ($normalizedDomains.Count -gt 0) {
-            if ($updated.Length -gt 0 -and -not $updated.EndsWith("`n")) { $updated += [Environment]::NewLine }
-            $updated += $policyBegin + [Environment]::NewLine
-            foreach ($domain in $normalizedDomains) {
-                $updated += "0.0.0.0 $domain" + [Environment]::NewLine
-                $updated += ":: $domain" + [Environment]::NewLine
+            if ($builder.Length -gt 0 -and -not $builder.ToString().EndsWith("`n")) { [void]$builder.Append([Environment]::NewLine) }
+            [void]$builder.Append($policyBegin)
+            [void]$builder.Append([Environment]::NewLine)
+            foreach ($domain in ($normalizedDomains | Sort-Object)) {
+                [void]$builder.Append('0.0.0.0 ')
+                [void]$builder.Append($domain)
+                [void]$builder.Append([Environment]::NewLine)
+                [void]$builder.Append(':: ')
+                [void]$builder.Append($domain)
+                [void]$builder.Append([Environment]::NewLine)
             }
-            $updated += $policyEnd + [Environment]::NewLine
+            [void]$builder.Append($policyEnd)
+            [void]$builder.Append([Environment]::NewLine)
         }
+        $updated = $builder.ToString()
         if ($updated -cne $original) {
             $temporaryPath = Join-Path (Split-Path -Parent $hostsPath) ('hosts.cybershield-' + [guid]::NewGuid().ToString('N') + '.tmp')
             [System.IO.File]::WriteAllText($temporaryPath, $updated, [System.Text.UTF8Encoding]::new($false))
@@ -244,7 +353,9 @@ function Update-CyberShieldDomainPolicy {
             finally { Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue }
             Clear-DnsClientCache -ErrorAction SilentlyContinue
         }
-        return @{ revision = $revision; status = 'applied'; error = '' }
+        $categoryError = if ($categoryResult.Stale.Count) { 'Category source unavailable; using cached list: ' + ($categoryResult.Stale -join ', ') } else { '' }
+        $status = if ($categoryError) { 'error' } else { 'applied' }
+        return @{ revision = $revision; status = $status; error = $categoryError }
     }
     catch {
         $message = ([string]$_.Exception.Message -replace '[\x00-\x1f]+', ' ').Trim()
@@ -259,7 +370,21 @@ function Send-AgentBatch {
     if ($PolicyAck) { $payload.policy_ack = $PolicyAck }
     $body = $payload | ConvertTo-Json -Depth 6 -Compress
     $response = Invoke-RestMethod -Method Post -Uri $Endpoint -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 20
-    $script:state.PolicyAck = Update-CyberShieldDomainPolicy -Policy $response.policy
+    if ($response.policy) {
+        $revision = [string]$response.policy.revision
+        $previousAck = $script:state.PolicyAck
+        $sameRevision = $previousAck -and [string]$previousAck.revision -eq $revision
+        $retrySeconds = if ($sameRevision -and $previousAck.status -eq 'unsupported') { 0 } elseif ($sameRevision -and $previousAck.status -eq 'error') { 300 } else { $categoryCacheTtlSeconds }
+        $lastAttempt = 0L
+        if ($script:state.PolicyLastAttemptUtc) {
+            try { $lastAttempt = ([DateTimeOffset]::Parse([string]$script:state.PolicyLastAttemptUtc)).ToUnixTimeSeconds() } catch { $lastAttempt = 0L }
+        }
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if (-not $sameRevision -or ($now - $lastAttempt) -ge $retrySeconds) {
+            $script:state.PolicyAck = Update-CyberShieldDomainPolicy -Policy $response.policy
+            $script:state.PolicyLastAttemptUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        }
+    }
 }
 
 foreach ($channel in $channels) {
