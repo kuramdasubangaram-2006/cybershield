@@ -51,8 +51,11 @@
     </table></div>
   </section>
 
-  <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>How website blocking works</h3><p>Policy delivery and enforcement notes.</p></div><span class="panel-tag">LIMITED DOMAIN BLOCKING</span></div>
+  <details class="content-panel investigation-panel website-blocking-disclosure">
+    <summary class="website-blocking-summary">
+      <span class="website-blocking-summary-copy"><strong>How website blocking works</strong><small>Policy delivery and enforcement notes.</small></span>
+      <span class="panel-tag">LIMITED DOMAIN BLOCKING</span>
+    </summary>
     <p class="role-note left-note">Supported agent versions apply exact hostnames through the operating system hosts file and report Applied or Error after check-in. This blocks those hostnames for normal system name resolution; it does not block URL paths, wildcard domains, IP-literal access, or guarantee control of browsers using encrypted DNS / DNS-over-HTTPS. It cannot block specific page content. DNS caching may delay the visible result. Removing a policy clears managed entries at the next agent check-in. If a device is offline or revoked, run that platform's local Stop command to clear entries; revoking access alone cannot send a removal policy. Do not use this as a substitute for a managed DNS gateway or full web filter.</p>
-  </section>
+  </details>
 {% endblock %}

@@ -214,6 +214,15 @@ body.login-page {
 .metric-icon.amber { background: rgba(255, 183, 79, 0.12); color: #ffc66e; }
 .metric-icon.green { background: rgba(66, 216, 164, 0.11); color: #69e3b0; }
 .content-panel { overflow: hidden; padding: 19px 20px; }
+.website-blocking-disclosure { padding: 0; }
+.website-blocking-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 19px 20px; cursor: pointer; list-style: none; }
+.website-blocking-summary::-webkit-details-marker { display: none; }
+.website-blocking-summary::after { content: "+"; flex: 0 0 auto; color: #81dce4; font-size: 1.25rem; font-weight: 700; }
+.website-blocking-disclosure[open] .website-blocking-summary::after { content: "−"; }
+.website-blocking-summary-copy { display: grid; gap: 4px; }
+.website-blocking-summary-copy strong { color: var(--text); font-size: 0.98rem; font-weight: 650; }
+.website-blocking-summary-copy small { color: #8294aa; font-size: 0.73rem; }
+.website-blocking-disclosure > .role-note { margin: 0; padding: 0 20px 18px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 .panel-heading h3 { margin: 0 0 4px; font-size: 0.98rem; font-weight: 650; }
 .panel-heading p { margin: 0; color: #8294aa; font-size: 0.73rem; }
