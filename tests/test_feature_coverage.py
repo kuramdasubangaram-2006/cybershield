@@ -261,6 +261,7 @@ class FlaskWorkflowTests(unittest.TestCase):
         dashboard = self.client.get("/account/agent-dashboard")
         self.assertIn(b"Agent health &amp; event-source coverage", dashboard.data)
         self.assertIn(b"Sources reporting (24h)", dashboard.data)
+        self.assertIn(b"href=\"/tools/logs/investigation\">Investigate detections", dashboard.data)
 
     def test_login_registration_logout_and_oauth_fallback(self):
         anonymous = self.app.test_client()
