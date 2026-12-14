@@ -362,7 +362,7 @@ class FlaskWorkflowTests(unittest.TestCase):
 
         page = self.client.get("/account/edr-xdr")
         self.assertIn(b"Warning (advisory only)", page.data)
-        self.assertIn(b"current agents cannot detect visits", page.data)
+        self.assertIn(b"agents do not detect visits", page.data)
 
     def test_endpoint_investigation_shows_alert_and_attack_candidate_from_agent_event(self):
         token = "fixture-investigation-token"
@@ -438,6 +438,45 @@ class FlaskWorkflowTests(unittest.TestCase):
                 "SELECT event_id FROM endpoint_investigation_cases WHERE event_id = ?", (event_id,)
             ).fetchone()
         self.assertIsNone(expired_case)
+
+    def test_agent_bulk_ingest_is_idempotent_and_keeps_auth_alerts(self):
+        token = "fixture-bulk-agent-token"
+        with self.app.app_context():
+            db = app_module.get_db()
+            agent_id = db.execute(
+                "INSERT INTO endpoint_agents (user_id, name, platform, token_hash) VALUES (?, ?, ?, ?) RETURNING id",
+                (self.user_id, "Bulk ingest fixture", "windows", hashlib.sha256(token.encode()).hexdigest()),
+            ).fetchone()["id"]
+            db.commit()
+
+        events = [
+            {
+                "channel": "Security", "event_id": 4625, "record_id": str(index),
+                "event_time": f"2026-12-13T10:{index // 60:02d}:{index % 60:02d}Z",
+                "source_ip": "198.51.100.25",
+            }
+            for index in range(1, 76)
+        ]
+        events.append({
+            "channel": "Security", "event_id": 4624, "record_id": "76",
+            "event_time": "2026-12-13T10:02:00Z", "source_ip": "198.51.100.25",
+        })
+        headers = {"Authorization": f"Bearer {token}"}
+        response = self.client.post("/api/agent/events", headers=headers, json={"events": events})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(response.json["accepted"], len(events))
+
+        with self.app.app_context():
+            db = app_module.get_db()
+            alerts = db.execute(
+                "SELECT source_ref, alert_level FROM endpoint_events WHERE agent_id = ? AND alert_level = 'High'",
+                (agent_id,),
+            ).fetchall()
+        self.assertEqual({row["source_ref"] for row in alerts}, {"security:5", "security:76"})
+
+        duplicate = self.client.post("/api/agent/events", headers=headers, json={"events": events})
+        self.assertEqual(duplicate.status_code, 200, duplicate.get_data(as_text=True))
+        self.assertEqual(duplicate.json["accepted"], 0)
 
     def test_endpoint_investigation_limits_user_to_owned_devices(self):
         password_hash = app_module.generate_password_hash("other-user-test-password")

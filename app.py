@@ -2495,76 +2495,105 @@ def create_app():
                 "alert_text": alert_text,
             })
 
-        accepted = 0
-        alerts_created = 0
-        for event in validated:
+        failed_login_id = 4625 if platform == "windows" else 1002
+        successful_login_id = 4624 if platform == "windows" else 1001
+        auth_source_ips = sorted({
+            event["source_ip"] for event in validated
+            if event["event_id"] in (failed_login_id, successful_login_id) and event["source_ip"]
+        })
+        # Capture prior failed-login timestamps before bulk insert so the current
+        # batch is counted once, in its original order, during alert correlation.
+        failed_times_by_ip = {source_ip: [] for source_ip in auth_source_ips}
+        for offset in range(0, len(auth_source_ips), 400):
+            ip_chunk = auth_source_ips[offset:offset + 400]
+            placeholders = ", ".join("?" for _ in ip_chunk)
+            history = db.execute(
+                "SELECT source_ip, event_time FROM endpoint_events "
+                "WHERE agent_id = ? AND event_id = ? AND source_ip IN (" + placeholders + ")",
+                (agent["id"], failed_login_id, *ip_chunk),
+            ).fetchall()
+            for row in history:
+                raw_time = row["event_time"]
+                if isinstance(raw_time, datetime):
+                    raw_time = raw_time.isoformat()
+                try:
+                    failed_times_by_ip.setdefault(row["source_ip"], []).append(_parse_agent_time(raw_time))
+                except ValueError:
+                    continue
+
+        # A Windows agent can legitimately send a large backlog after reconnecting.
+        # Inserting each event in its own PostgreSQL round trip can exceed Render's
+        # worker timeout, leaving the device permanently unreported as online.
+        # Use bounded multi-row inserts (560 parameters at most, below SQLite's
+        # conservative 999-variable limit) and retain exact inserted IDs for alerts.
+        inserted_ids = {}
+        insert_columns = (
+            "agent_id", "source_ref", "event_time", "channel", "event_id", "source_ip", "source_port",
+            "destination_ip", "destination_port", "network_protocol", "network_direction", "event_name",
+            "alert_level", "alert_text",
+        )
+        insert_template = "(" + ", ".join("?" for _ in insert_columns) + ")"
+        insert_chunk_size = 40
+        for offset in range(0, len(validated), insert_chunk_size):
+            event_chunk = validated[offset:offset + insert_chunk_size]
+            placeholders = ", ".join(insert_template for _ in event_chunk)
+            parameters = []
+            for event in event_chunk:
+                parameters.extend((
+                    agent["id"], event["source_ref"], event["event_time"], event["channel"], event["event_id"],
+                    event["source_ip"], event["source_port"], event["destination_ip"], event["destination_port"],
+                    event["network_protocol"], event["network_direction"], event["event_name"],
+                    event["alert_level"], event["alert_text"],
+                ))
             cursor = db.execute(
-                "INSERT INTO endpoint_events "
-                "(agent_id, source_ref, event_time, channel, event_id, source_ip, source_port, destination_ip, "
-                "destination_port, network_protocol, network_direction, event_name, alert_level, alert_text) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(agent_id, source_ref) DO NOTHING RETURNING id",
-                (agent["id"], event["source_ref"], event["event_time"], event["channel"], event["event_id"],
-                 event["source_ip"], event["source_port"], event["destination_ip"], event["destination_port"],
-                 event["network_protocol"], event["network_direction"], event["event_name"],
-                 event["alert_level"], event["alert_text"]),
+                "INSERT INTO endpoint_events (" + ", ".join(insert_columns) + ") VALUES " + placeholders +
+                " ON CONFLICT(agent_id, source_ref) DO NOTHING RETURNING id, source_ref",
+                tuple(parameters),
             )
-            inserted = cursor.fetchone()
-            if inserted is None:
+            inserted_ids.update({row["source_ref"]: row["id"] for row in cursor.fetchall()})
+
+        accepted = len(inserted_ids)
+        alerts_created = 0
+        alert_updates = []
+        processed_refs = set()
+        for event in validated:
+            source_ref = event["source_ref"]
+            inserted_id = inserted_ids.get(source_ref)
+            if inserted_id is None:
                 continue
-            accepted += 1
-            failed_login_id = 4625 if platform == "windows" else 1002
-            successful_login_id = 4624 if platform == "windows" else 1001
-            if event["event_id"] == failed_login_id and event["source_ip"]:
-                if current_app.config.get("DATABASE_URL"):
-                    failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
-                        "AND source_ip = ? AND event_time >= ?::timestamptz - INTERVAL '5 minutes' "
-                        "AND event_time <= ?::timestamptz",
-                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
-                    ).fetchone()["count"]
+            if source_ref in processed_refs:
+                continue
+            processed_refs.add(source_ref)
+            source_ip = event["source_ip"]
+            if source_ip and event["event_id"] in (failed_login_id, successful_login_id):
+                event_time = _parse_agent_time(event["event_time"])
+                prior_failures = failed_times_by_ip.setdefault(source_ip, [])
+                if event["event_id"] == failed_login_id:
+                    # The current failure is included in the five-minute count,
+                    # matching the previous rule behavior (alert on the fifth).
+                    prior_failures.append(event_time)
+                    failures = sum(event_time - timedelta(minutes=5) <= stamp <= event_time for stamp in prior_failures)
+                    if failures == 5:
+                        event["alert_level"] = "High"
+                        event["alert_text"] = f"Five failed {platform} sign-ins from the same IP within five minutes. Verify whether they were expected."
+                        alert_updates.append((event["alert_level"], event["alert_text"], inserted_id))
                 else:
-                    failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
-                        "AND source_ip = ? AND datetime(event_time) >= datetime(?, '-5 minutes') "
-                        "AND datetime(event_time) <= datetime(?)",
-                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
-                    ).fetchone()["count"]
-                if failures == 5:
-                    event["alert_level"] = "High"
-                    event["alert_text"] = f"Five failed {platform} sign-ins from the same IP within five minutes. Verify whether they were expected."
-                    db.execute(
-                        "UPDATE endpoint_events SET alert_level = ?, alert_text = ? WHERE id = ?",
-                        (event["alert_level"], event["alert_text"], inserted["id"]),
-                    )
-            elif event["event_id"] == successful_login_id and event["source_ip"]:
-                if current_app.config.get("DATABASE_URL"):
-                    failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
-                        "AND source_ip = ? AND event_time >= ?::timestamptz - INTERVAL '10 minutes' "
-                        "AND event_time < ?::timestamptz",
-                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
-                    ).fetchone()["count"]
-                else:
-                    failures = db.execute(
-                        "SELECT COUNT(*) AS count FROM endpoint_events WHERE agent_id = ? AND event_id = ? "
-                        "AND source_ip = ? AND datetime(event_time) >= datetime(?, '-10 minutes') "
-                        "AND datetime(event_time) < datetime(?)",
-                        (agent["id"], failed_login_id, event["source_ip"], event["event_time"], event["event_time"]),
-                    ).fetchone()["count"]
-                if failures >= 5:
-                    event["alert_level"] = "High"
-                    event["alert_text"] = (
-                        f"A {platform} sign-in succeeded after at least five failed sign-ins from the same source IP "
-                        "within ten minutes. Verify the activity in the device's original logs; this correlation alone "
-                        "does not confirm compromise."
-                    )
-                    db.execute(
-                        "UPDATE endpoint_events SET alert_level = ?, alert_text = ? WHERE id = ?",
-                        (event["alert_level"], event["alert_text"], inserted["id"]),
-                    )
+                    failures = sum(event_time - timedelta(minutes=10) <= stamp < event_time for stamp in prior_failures)
+                    if failures >= 5:
+                        event["alert_level"] = "High"
+                        event["alert_text"] = (
+                            f"A {platform} sign-in succeeded after at least five failed sign-ins from the same source IP "
+                            "within ten minutes. Verify the activity in the device's original logs; this correlation alone "
+                            "does not confirm compromise."
+                        )
+                        alert_updates.append((event["alert_level"], event["alert_text"], inserted_id))
             if event["alert_level"]:
                 alerts_created += 1
+        if alert_updates:
+            db.executemany(
+                "UPDATE endpoint_events SET alert_level = ?, alert_text = ? WHERE id = ?",
+                alert_updates,
+            )
 
         # Keep the device event feed bounded by evicting only its oldest Info
         # rows when it exceeds capacity. Alert-level events remain until normal

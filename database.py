@@ -28,6 +28,11 @@ class PostgresConnection:
     def execute(self, statement, parameters=()):
         return self.connection.execute(statement.replace("?", "%s"), parameters)
 
+    def executemany(self, statement, parameter_sets):
+        cursor = self.connection.cursor()
+        cursor.executemany(statement.replace("?", "%s"), parameter_sets)
+        return cursor
+
     def __getattr__(self, name):
         return getattr(self.connection, name)
 
