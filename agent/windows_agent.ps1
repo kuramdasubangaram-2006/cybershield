@@ -42,7 +42,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Web.Script.Serialization;
 
 public static class CyberShieldLocalBlockPageServer
 {
@@ -98,8 +97,17 @@ public static class CyberShieldLocalBlockPageServer
 
     private static Dictionary<string, object> ReadConfig()
     {
-        var serializer = new JavaScriptSerializer();
-        return serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(configPath));
+        string json = File.ReadAllText(configPath);
+        var config = new Dictionary<string, object>();
+        Match leaf = Regex.Match(json, "\\\"leaf_thumbprint\\\"\\s*:\\s*\\\"([0-9A-Fa-f]*)\\\"");
+        config["leaf_thumbprint"] = leaf.Success ? leaf.Groups[1].Value : "";
+        Match domainList = Regex.Match(json, "\\\"domains\\\"\\s*:\\s*\\[([^\\]]*)\\]", RegexOptions.Singleline);
+        var domains = new List<object>();
+        if (domainList.Success)
+            foreach (Match item in Regex.Matches(domainList.Groups[1].Value, "\\\"([A-Za-z0-9.-]+)\\\""))
+                domains.Add(item.Groups[1].Value);
+        config["domains"] = domains.ToArray();
+        return config;
     }
 
     private static void HandleClient(TcpClient client, bool tls)
@@ -253,8 +261,7 @@ function Start-CyberShieldWebFilterServer {
         }
     }
     Stop-CyberShieldWebFilterServer
-    $webExtensionsAssembly = [System.Reflection.Assembly]::Load('System.Web.Extensions').Location
-    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $webExtensionsAssembly -ErrorAction Stop
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ErrorAction Stop
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -RunWebFilterServer' -f $installedScriptPath
     $process = Start-Process -FilePath $powershell -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$webFilterLogPath.out" -RedirectStandardError "$webFilterLogPath.err"
@@ -273,8 +280,7 @@ function Start-CyberShieldWebFilterServer {
 }
 
 if ($RunWebFilterServer) {
-    $webExtensionsAssembly = [System.Reflection.Assembly]::Load('System.Web.Extensions').Location
-    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $webExtensionsAssembly -ErrorAction Stop
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ErrorAction Stop
     [CyberShieldLocalBlockPageServer]::Run($webFilterConfigPath, $webFilterReadyPath)
     exit 0
 }
