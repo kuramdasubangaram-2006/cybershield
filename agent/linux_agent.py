@@ -2,6 +2,7 @@
 """CyberShield Linux systemd-journal agent; sends selected auth-event metadata only."""
 import argparse
 import datetime as dt
+import errno
 import getpass
 import hashlib
 import ipaddress
@@ -19,7 +20,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -339,17 +340,40 @@ def apply_domain_policy(policy):
         updated = "\n".join(lines).rstrip("\n") + "\n"
         if updated != original:
             file_stat = HOSTS_PATH.stat()
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=str(HOSTS_PATH.parent), delete=False) as handle:
-                temporary = Path(handle.name)
-                handle.write(updated)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(temporary, stat.S_IMODE(file_stat.st_mode))
+            temporary = None
             try:
-                os.chown(temporary, file_stat.st_uid, file_stat.st_gid)
-            except OSError:
-                pass
-            os.replace(temporary, HOSTS_PATH)
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=str(HOSTS_PATH.parent), delete=False) as handle:
+                    temporary = Path(handle.name)
+                    handle.write(updated)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(temporary, stat.S_IMODE(file_stat.st_mode))
+                try:
+                    os.chown(temporary, file_stat.st_uid, file_stat.st_gid)
+                except OSError:
+                    pass
+                os.replace(temporary, HOSTS_PATH)
+            except OSError as error:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                if error.errno != errno.EROFS:
+                    raise
+                # systemd ProtectSystem=strict permits writes to the explicitly
+                # allow-listed hosts file, but not creating a sibling in /etc.
+                # Fall back to updating that existing file in place.
+                try:
+                    with HOSTS_PATH.open("r+b") as handle:
+                        handle.write(updated.encode("utf-8"))
+                        handle.truncate()
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except OSError:
+                    # Restore the original content if the direct write fails.
+                    with HOSTS_PATH.open("wb") as handle:
+                        handle.write(original.encode("utf-8"))
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    raise
         if shutil.which("resolvectl"):
             subprocess.run(["resolvectl", "flush-caches"], timeout=5, capture_output=True)
         return {"revision": revision, "status": "applied", "error": ""}
