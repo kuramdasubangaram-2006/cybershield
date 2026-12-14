@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.7.4'
+$AgentVersion = '1.8.0'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -38,6 +38,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Diagnostics;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -48,6 +49,8 @@ public static class CyberShieldLocalBlockPageServer
 {
     private static string configPath;
     private static readonly List<TcpListener> listeners = new List<TcpListener>();
+    private static readonly Dictionary<string, string> continueTokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private static readonly object tokenLock = new object();
 
     public static void Run(string config, string readyPath)
     {
@@ -108,6 +111,12 @@ public static class CyberShieldLocalBlockPageServer
             foreach (Match item in Regex.Matches(domainList.Groups[1].Value, "\\\"([A-Za-z0-9.-]+)\\\""))
                 domains.Add(item.Groups[1].Value);
         config["domains"] = domains.ToArray();
+        Match warningList = Regex.Match(json, "\\\"warning_domains\\\"\\s*:\\s*\\[([^\\]]*)\\]", RegexOptions.Singleline);
+        var warningDomains = new List<object>();
+        if (warningList.Success)
+            foreach (Match item in Regex.Matches(warningList.Groups[1].Value, "\\\"([A-Za-z0-9.-]+)\\\""))
+                warningDomains.Add(item.Groups[1].Value);
+        config["warning_domains"] = warningDomains.ToArray();
         return config;
     }
 
@@ -140,11 +149,50 @@ public static class CyberShieldLocalBlockPageServer
                     return;
                 }
                 string safeHost = WebUtility.HtmlEncode(host);
+                bool warning = IsWarning(config, host);
+                if (warning && request.StartsWith("POST /__cybershield_continue ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string origin = ParseHeader(request, "Origin");
+                    string token = ParseFormToken(request);
+                    bool validOrigin = false;
+                    try { validOrigin = String.Equals(new Uri(origin).Host, host, StringComparison.OrdinalIgnoreCase); } catch { }
+                    bool validToken = false;
+                    lock (tokenLock)
+                    {
+                        string tokenHost;
+                        if (!String.IsNullOrEmpty(token) && continueTokens.TryGetValue(token, out tokenHost) && String.Equals(tokenHost, host, StringComparison.OrdinalIgnoreCase))
+                        {
+                            validToken = true;
+                            continueTokens.Remove(token);
+                        }
+                    }
+                    if (!validOrigin || !validToken) { WriteResponse(stream, 403, "Request rejected", "<html><body>CyberShield rejected this request. Return to the warning page and try again.</body></html>"); return; }
+                    try
+                    {
+                        string allowPath = configPath + ".continue." + host;
+                        File.WriteAllText(allowPath, DateTime.UtcNow.AddMinutes(10).ToString("o"));
+                        RemoveManagedHost(host);
+                        try { Process.Start(new ProcessStartInfo("ipconfig.exe", "/flushdns") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden }); } catch { }
+                        WriteResponse(stream, 200, "CyberShield warning acknowledged", "<!doctype html><meta charset=utf-8><title>CyberShield</title><p>CyberShield has allowed " + safeHost + " for 10 minutes. Open it in a new tab. If your browser still shows this notice, clear its DNS cache or wait briefly for the cached address to expire.</p><p><a href=\"https://" + safeHost + "/\" rel=\"noreferrer\">Open " + safeHost + "</a></p>");
+                    }
+                    catch { WriteResponse(stream, 500, "Could not allow site", "<html><body>CyberShield could not update the local hostname rule. Contact your administrator.</body></html>"); }
+                    return;
+                }
                 string title = "Website blocked by CyberShield";
+                string warningToken = "";
+                if (warning)
+                {
+                    warningToken = Guid.NewGuid().ToString("N");
+                    lock (tokenLock) continueTokens[warningToken] = host;
+                    title = "Website warning from CyberShield";
+                }
+                string heading = warning ? "Website warning from CyberShield" : "Website blocked by CyberShield";
+                string message = warning ? "This website matches a CyberShield warning policy. Review the address before continuing." : "Access to <strong class=\"host\">" + safeHost + "</strong> was blocked by a policy set for this device.";
+                string action = warning ? "<form method=\"post\" action=\"/__cybershield_continue\"><input type=\"hidden\" name=\"token\" value=\"" + warningToken + "\"><button type=\"submit\">Continue to this site for 10 minutes</button></form><p class=\"hint\">CyberShield records the policy acknowledgement; it does not inspect page content.</p>" : "<p>If you think this block is incorrect, contact the person who manages this CyberShield policy.</p>";
                 string html = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + title + "</title>" +
-                    "<style>body{margin:0;background:#081425;color:#e8f3ff;font:16px Segoe UI,Arial,sans-serif;display:grid;min-height:100vh;place-items:center}.card{max-width:650px;margin:24px;padding:36px;border:1px solid #2e607d;border-radius:18px;background:#10233b;box-shadow:0 20px 70px #0008}h1{color:#66d9ff;font-size:30px}p{line-height:1.6}.badge{color:#ffb7c4;border:1px solid #bc4a67;border-radius:99px;padding:7px 12px;display:inline-block}.host{overflow-wrap:anywhere;color:#b9d9ff}a{color:#69dfff}</style>"+
-                    "<main class=\"card\"><span class=\"badge\">CYBERSHIELD WEB FILTER</span><h1>Website blocked by CyberShield</h1><p>Access to <strong class=\"host\">" + safeHost + "</strong> was blocked by a policy set for this device.</p><p>If you think this block is incorrect, contact the person who manages this CyberShield policy.</p><p><a href=\"https://cybershield-kb.onrender.com/account/edr-xdr\">Open CyberShield Web Filtering</a></p></main></html>";
-                WriteResponse(stream, 403, title, html);
+                    "<style>body{margin:0;background:#081425;color:#e8f3ff;font:16px Segoe UI,Arial,sans-serif;display:grid;min-height:100vh;place-items:center}.card{max-width:650px;margin:24px;padding:36px;border:1px solid #2e607d;border-radius:18px;background:#10233b;box-shadow:0 20px 70px #0008}h1{color:#66d9ff;font-size:30px}p{line-height:1.6}.badge{color:" + (warning ? "#ffd479" : "#ffb7c4") + ";border:1px solid " + (warning ? "#bd8b2d" : "#bc4a67") + ";border-radius:99px;padding:7px 12px;display:inline-block}.host{overflow-wrap:anywhere;color:#b9d9ff}a{color:#69dfff}button{border:0;border-radius:8px;padding:12px 18px;background:#f0b84b;color:#18202d;font-weight:700;cursor:pointer}.hint{font-size:13px;color:#b8c8d8}</style>"+
+                    "<main class=\"card\"><span class=\"badge\">CYBERSHIELD WEB FILTER</span><h1>" + heading + "</h1><p>" + message + "</p>" + action + "<p><a href=\"https://cybershield-kb.onrender.com/account/edr-xdr\">Open CyberShield Web Filtering</a></p></main></html>";
+                WriteResponse(stream, warning ? 200 : 403, title, html);
             }
             catch { }
             finally { if (secure != null) secure.Dispose(); }
@@ -173,6 +221,40 @@ public static class CyberShieldLocalBlockPageServer
         return false;
     }
 
+    private static bool IsWarning(Dictionary<string, object> config, string host)
+    {
+        if (String.IsNullOrWhiteSpace(host) || !config.ContainsKey("warning_domains")) return false;
+        var domains = config["warning_domains"] as object[];
+        if (domains == null) return false;
+        foreach (object item in domains) if (String.Equals(Convert.ToString(item), host, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static string ParseHeader(string request, string name)
+    {
+        Match match = Regex.Match(request, "(?im)^" + Regex.Escape(name) + ":\\s*([^\\r\\n]+)");
+        return match.Success ? match.Groups[1].Value.Trim() : "";
+    }
+
+    private static string ParseFormToken(string request)
+    {
+        string body = request.Substring(request.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4);
+        Match match = Regex.Match(body, "(?:^|&)token=([a-f0-9]{32})(?:&|$)");
+        return match.Success ? match.Groups[1].Value : "";
+    }
+
+    private static void RemoveManagedHost(string host)
+    {
+        string hosts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers\\etc\\hosts");
+        string content = File.ReadAllText(hosts);
+        Match block = Regex.Match(content, "(?ms)(^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\\s*\\r?\\n)(.*?)(^# END CYBERSHIELD DOMAIN BLOCK POLICY\\s*$)");
+        if (!block.Success) return;
+        string pattern = "(?m)^(?:127\\.0\\.0\\.1|::1)\\s+" + Regex.Escape(host) + "\\s*(?:#.*)?\\r?\\n?";
+        string body = Regex.Replace(block.Groups[2].Value, pattern, "", RegexOptions.IgnoreCase);
+        string updated = content.Substring(0, block.Groups[2].Index) + body + content.Substring(block.Groups[2].Index + block.Groups[2].Length);
+        if (!String.Equals(content, updated, StringComparison.Ordinal)) File.WriteAllText(hosts, updated, new UTF8Encoding(false));
+    }
+
     private static string ReadHeaders(Stream stream)
     {
         using (var buffer = new MemoryStream())
@@ -186,7 +268,25 @@ public static class CyberShieldLocalBlockPageServer
                 state = state == 0 && value == 13 ? 1 : state == 1 && value == 10 ? 2 : state == 2 && value == 13 ? 3 : state == 3 && value == 10 ? 4 : 0;
                 if (state == 4) break;
             }
-            return Encoding.ASCII.GetString(buffer.ToArray());
+            string headers = Encoding.ASCII.GetString(buffer.ToArray());
+            Match lengthMatch = Regex.Match(headers, "(?im)^Content-Length:\\s*(\\d+)");
+            if (lengthMatch.Success)
+            {
+                int length;
+                if (Int32.TryParse(lengthMatch.Groups[1].Value, out length) && length > 0 && length <= 4096)
+                {
+                    byte[] body = new byte[length];
+                    int offset = 0;
+                    while (offset < length)
+                    {
+                        int read = stream.Read(body, offset, length - offset);
+                        if (read <= 0) break;
+                        offset += read;
+                    }
+                    headers += Encoding.ASCII.GetString(body, 0, offset);
+                }
+            }
+            return headers;
         }
     }
 
@@ -262,8 +362,15 @@ function Start-CyberShieldWebFilterServer {
         }
     }
     Stop-CyberShieldWebFilterServer
-    $sslAssemblyPath = [System.Net.Security.SslStream].Assembly.Location
-    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $sslAssemblyPath -ErrorAction Stop
+    $serverAssemblies = @(
+        [System.Net.Security.SslStream].Assembly.Location,
+        [System.Net.Sockets.TcpListener].Assembly.Location,
+        [System.Security.Cryptography.X509Certificates.X509Certificate2].Assembly.Location,
+        [System.Net.IPAddress].Assembly.Location,
+        [System.Net.WebUtility].Assembly.Location,
+        [System.Text.RegularExpressions.Regex].Assembly.Location
+    ) | Select-Object -Unique
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $serverAssemblies -ErrorAction Stop
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -RunWebFilterServer' -f $installedScriptPath
     $process = Start-Process -FilePath $powershell -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$webFilterLogPath.out" -RedirectStandardError "$webFilterLogPath.err"
@@ -282,8 +389,15 @@ function Start-CyberShieldWebFilterServer {
 }
 
 if ($RunWebFilterServer) {
-    $sslAssemblyPath = [System.Net.Security.SslStream].Assembly.Location
-    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $sslAssemblyPath -ErrorAction Stop
+    $serverAssemblies = @(
+        [System.Net.Security.SslStream].Assembly.Location,
+        [System.Net.Sockets.TcpListener].Assembly.Location,
+        [System.Security.Cryptography.X509Certificates.X509Certificate2].Assembly.Location,
+        [System.Net.IPAddress].Assembly.Location,
+        [System.Net.WebUtility].Assembly.Location,
+        [System.Text.RegularExpressions.Regex].Assembly.Location
+    ) | Select-Object -Unique
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $serverAssemblies -ErrorAction Stop
     [CyberShieldLocalBlockPageServer]::Run($webFilterConfigPath, $webFilterReadyPath)
     exit 0
 }
@@ -408,6 +522,7 @@ if ($InstallBackground) {
     $secureToken = ConvertTo-SecureString -String $agentToken -AsPlainText -Force
     $encryptedToken = ConvertFrom-SecureString -SecureString $secureToken
     Set-Content -LiteralPath $tokenPath -Value $encryptedToken -Encoding ascii -NoNewline
+    Stop-CyberShieldWebFilterServer
     Copy-Item -LiteralPath $PSCommandPath -Destination $installedScriptPath -Force
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -487,7 +602,8 @@ function Update-CyberShieldDomainPolicy {
     if (-not $Policy) { return $null }
     $revision = [string]$Policy.revision
     if ($revision -notmatch '^[0-9a-f]{24}$') { return @{ revision = $revision; status = 'error'; error = 'Invalid policy revision.' } }
-    $domains = @($Policy.blocked_domains)
+    $domains = @($Policy.blocked_domains) + @($Policy.warning_domains)
+    $warningValues = @($Policy.warning_domains)
     if ($domains.Count -gt 500) { return @{ revision = $revision; status = 'error'; error = 'Policy contains too many hostnames.' } }
     $normalizedDomains = [System.Collections.Generic.List[string]]::new()
     foreach ($value in $domains) {
@@ -505,12 +621,22 @@ function Update-CyberShieldDomainPolicy {
         if (-not $normalizedDomains.Contains($domain)) { $normalizedDomains.Add($domain) }
     }
     try {
-        $filterConfig = @{ domains = @(); root_thumbprint = ''; leaf_thumbprint = '' }
+        $filterConfig = @{ domains = @(); warning_domains = @(); root_thumbprint = ''; leaf_thumbprint = '' }
         if (Test-Path -LiteralPath $webFilterConfigPath) {
             $savedConfig = Get-Content -LiteralPath $webFilterConfigPath -Raw | ConvertFrom-Json
             if ($savedConfig.domains) { $filterConfig.domains = @($savedConfig.domains) }
+            if ($savedConfig.warning_domains) { $filterConfig.warning_domains = @($savedConfig.warning_domains) }
             if ($savedConfig.root_thumbprint) { $filterConfig.root_thumbprint = [string]$savedConfig.root_thumbprint }
             if ($savedConfig.leaf_thumbprint) { $filterConfig.leaf_thumbprint = [string]$savedConfig.leaf_thumbprint }
+        }
+        $normalizedWarningDomains = [System.Collections.Generic.List[string]]::new()
+        foreach ($value in $warningValues) {
+            $domain = ([string]$value).Trim().TrimEnd('.').ToLowerInvariant()
+            if ($normalizedDomains.Contains($domain) -and -not $normalizedWarningDomains.Contains($domain)) { $normalizedWarningDomains.Add($domain) }
+        }
+        foreach ($continueFile in (Get-ChildItem -LiteralPath (Split-Path -Parent $webFilterConfigPath) -Filter ((Split-Path -Leaf $webFilterConfigPath) + '.continue.*') -File -ErrorAction SilentlyContinue)) {
+            $continuedDomain = $continueFile.Name.Substring(((Split-Path -Leaf $webFilterConfigPath) + '.continue.').Length)
+            if (-not $normalizedWarningDomains.Contains($continuedDomain)) { Remove-Item -LiteralPath $continueFile.FullName -Force -ErrorAction SilentlyContinue }
         }
         if ($normalizedDomains.Count -gt 0) {
             $rootCert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $filterConfig.root_thumbprint | Select-Object -First 1
@@ -527,12 +653,15 @@ function Update-CyberShieldDomainPolicy {
                 $filterConfig.leaf_thumbprint = $leafCert.Thumbprint
             }
             $filterConfig.domains = @($normalizedDomains.ToArray())
+            $filterConfig.warning_domains = @($normalizedWarningDomains.ToArray())
             [System.IO.File]::WriteAllText($webFilterConfigPath, ($filterConfig | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
             Start-CyberShieldWebFilterServer
         }
         else {
             $filterConfig.domains = @()
+            $filterConfig.warning_domains = @()
             [System.IO.File]::WriteAllText($webFilterConfigPath, ($filterConfig | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+            Get-ChildItem -LiteralPath (Split-Path -Parent $webFilterConfigPath) -Filter ((Split-Path -Leaf $webFilterConfigPath) + '.continue.*') -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
             Stop-CyberShieldWebFilterServer
         }
         $original = [System.IO.File]::ReadAllText($hostsPath)
@@ -545,6 +674,19 @@ function Update-CyberShieldDomainPolicy {
             if ($updated.Length -gt 0 -and -not $updated.EndsWith("`n")) { $updated += [Environment]::NewLine }
             $updated += $policyBegin + [Environment]::NewLine
             foreach ($domain in $normalizedDomains) {
+                $continuePath = $webFilterConfigPath + '.continue.' + $domain
+                $temporarilyAllowed = $false
+                if (Test-Path -LiteralPath $continuePath) {
+                    if (-not $normalizedWarningDomains.Contains($domain)) {
+                        Remove-Item -LiteralPath $continuePath -Force -ErrorAction SilentlyContinue
+                    }
+                    else { try {
+                        $expires = [DateTime]::Parse((Get-Content -LiteralPath $continuePath -Raw), [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
+                        if ($expires -gt [DateTime]::UtcNow) { $temporarilyAllowed = $true }
+                        else { Remove-Item -LiteralPath $continuePath -Force -ErrorAction SilentlyContinue }
+                    } catch { Remove-Item -LiteralPath $continuePath -Force -ErrorAction SilentlyContinue } }
+                }
+                if ($temporarilyAllowed) { continue }
                 $updated += "127.0.0.1 $domain" + [Environment]::NewLine
                 $updated += "::1 $domain" + [Environment]::NewLine
             }

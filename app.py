@@ -875,6 +875,17 @@ def _agent_is_online(last_seen_at, now=None):
     return timedelta(0) <= now - seen.astimezone(timezone.utc) <= timedelta(seconds=90)
 
 
+def _agent_version_at_least(value, minimum):
+    def parts(version):
+        match = re.match(r"^v?(\d+(?:\.\d+){0,3})", str(version or ""))
+        return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+    current, required = parts(value), parts(minimum)
+    if not current or not required:
+        return False
+    width = max(len(current), len(required))
+    return current + (0,) * (width - len(current)) >= required + (0,) * (width - len(required))
+
+
 def _normalize_policy_domains(value):
     """Accept exact DNS hostnames only; policies never contain URLs or commands."""
     if not isinstance(value, str):
@@ -1752,13 +1763,19 @@ def create_app():
         for agent in agents:
             agent["online"] = _agent_is_online(agent["last_seen_at"])
             desired_policy = _effective_domain_policy(db, agent["id"])
-            agent["policy_delivery"] = (
-                ("Applied · warning advisory only" if desired_policy["warning_domains"] else "Applied")
-                if agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]
-                else "Error" if agent["policy_status"] == "error" and agent["policy_revision"] == desired_policy["revision"]
-                else "No policy" if not desired_policy["domain_actions"] and not agent["policy_revision"]
-                else "Pending"
-            )
+            if desired_policy["warning_domains"] and agent["platform"] != "windows":
+                agent["policy_delivery"] = "Warning unsupported on this platform"
+            elif (desired_policy["warning_domains"] and agent["platform"] == "windows"
+                    and not _agent_version_at_least(agent["agent_version"], "1.8.0")):
+                agent["policy_delivery"] = "Upgrade required · install Windows agent 1.8.0 or later"
+            elif agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]:
+                agent["policy_delivery"] = "Applied · Windows warning page" if desired_policy["warning_domains"] else "Applied"
+            elif agent["policy_status"] == "error" and agent["policy_revision"] == desired_policy["revision"]:
+                agent["policy_delivery"] = "Error"
+            elif not desired_policy["domain_actions"] and not agent["policy_revision"]:
+                agent["policy_delivery"] = "No policy"
+            else:
+                agent["policy_delivery"] = "Pending"
             if agent["user_id"] != user["id"]:
                 agent["policy_delivery"] = "Managed by device owner"
         platform_counts = {
@@ -1816,11 +1833,14 @@ def create_app():
             else:
                 db = get_db()
                 agent = db.execute(
-                    "SELECT id FROM endpoint_agents WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+                    "SELECT id, platform FROM endpoint_agents WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
                     (agent_id, user["id"]),
                 ).fetchone()
                 if agent is None:
                     abort(404)
+                if action == "warning" and agent["platform"] != "windows":
+                    flash("Warning interstitials are currently supported by the Windows agent only. Linux and macOS warning policies are not created.", "error")
+                    return redirect(url_for("edr_xdr_dashboard"))
                 policy_count = db.execute(
                     "SELECT COUNT(*) AS count FROM endpoint_domain_policies WHERE agent_id = ? AND active = TRUE",
                     (agent_id,),
@@ -1836,7 +1856,7 @@ def create_app():
                 db.commit()
                 if action == "warning":
                     flash(
-                        "Warning policy created. It is advisory only: current agents cannot show a browser warning or detect visits. The domain remains accessible.",
+                        "Warning policy created. Install Windows agent 1.8.0 or later on the device; it will then show a CyberShield warning page with a temporary 10-minute continue option.",
                         "success",
                     )
                 else:
