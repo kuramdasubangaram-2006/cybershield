@@ -4,7 +4,7 @@
     <div>
       <p class="eyebrow">WEB FILTERING</p>
       <h2>Web Filtering</h2>
-      <p>Manage per-device website block policies for Windows, Linux, and macOS.</p>
+      <p>Choose how enrolled Windows, Linux, and macOS devices should handle exact website hostnames.</p>
     </div>
     <div class="agent-report-actions">
       <a class="primary-link" href="{{ url_for('manage_agents') }}">Manage agents <span aria-hidden="true">→</span></a>
@@ -12,18 +12,19 @@
   </section>
 
   <section class="content-panel investigation-panel">
-    <div class="panel-heading"><div><h3>Website block policies</h3><p>Create a rule for one device by entering hostnames to block.</p></div><span class="panel-tag">HOSTNAME BLOCKING</span></div>
+    <div class="panel-heading"><div><h3>Website policies</h3><p>Create a per-device rule for one or more exact hostnames. If rules overlap, the most recently created matching rule wins.</p></div><span class="panel-tag">HOSTNAME POLICIES</span></div>
     {% if device_options %}
       <form method="post" action="{{ url_for('create_endpoint_domain_policy') }}" class="investigation-filters policy-create-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>Policy name<input class="form-control" name="name" maxlength="80" required placeholder="e.g. Block example site"></label>
         <label>Device<select class="form-control" name="agent_id" required>{% for agent in device_options %}<option value="{{ agent.id }}">{{ agent.name }} · {{ {'windows':'Windows','linux':'Linux','macos':'macOS'}.get(agent.platform, 'Unknown') }}</option>{% endfor %}</select></label>
+        <label>Action<select class="form-control" name="action" required><option value="allow">Allow — keep the hostname accessible</option><option value="warning">Warning — advisory only; no browser warning is shown</option><option value="block" selected>Block — block normal system name resolution</option></select></label>
         <label class="policy-domains-field">Website hostnames, one per line<textarea class="form-control" name="domains" rows="4" maxlength="3000" required placeholder="example.com&#10;www.example.com"></textarea></label>
         <button class="btn sign-in-button" type="submit">Create policy</button>
       </form>
     {% else %}<p class="role-note left-note">Create a device token in Manage agents before adding a policy.</p>{% endif %}
-    <div class="table-responsive"><table class="data-table"><thead><tr><th>Policy</th><th>Device</th><th>Blocked hostnames</th><th>Action</th></tr></thead><tbody>
-      {% for policy in policies %}<tr><td>{{ policy.name }}</td><td>{{ policy.agent_name }}</td><td>{{ policy.domains|join(', ') }}</td><td><form method="post" action="{{ url_for('delete_endpoint_domain_policy', policy_id=policy.id) }}" onsubmit="return confirm('Remove this policy? The selected device clears its managed host entries at its next check-in.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Remove</button></form></td></tr>{% else %}<tr><td colspan="4">No website policies created yet.</td></tr>{% endfor %}
+    <div class="table-responsive"><table class="data-table"><thead><tr><th>Policy</th><th>Device</th><th>Action</th><th>Hostnames</th><th>Manage</th></tr></thead><tbody>
+      {% for policy in policies %}<tr><td>{{ policy.name }}</td><td>{{ policy.agent_name }}</td><td>{% if policy.action == 'warning' %}Warning (advisory only){% else %}{{ policy.action|capitalize }}{% endif %}</td><td>{{ policy.domains|join(', ') }}</td><td><form method="post" action="{{ url_for('delete_endpoint_domain_policy', policy_id=policy.id) }}" onsubmit="return confirm('Remove this policy? The selected device updates its managed host entries at its next check-in.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="clear-history-button" type="submit">Remove</button></form></td></tr>{% else %}<tr><td colspan="5">No website policies created yet.</td></tr>{% endfor %}
     </tbody></table></div>
   </section>
 
@@ -55,6 +56,6 @@
     <summary class="website-blocking-summary">
       <strong>How website blocking works</strong>
     </summary>
-    <p class="role-note left-note">Supported agent versions apply exact hostnames through the operating system hosts file and report Applied or Error after check-in. This blocks those hostnames for normal system name resolution; it does not block URL paths, wildcard domains, IP-literal access, or guarantee control of browsers using encrypted DNS / DNS-over-HTTPS. It cannot block specific page content. DNS caching may delay the visible result. Removing a policy clears managed entries at the next agent check-in. If a device is offline or revoked, run that platform's local Stop command to clear entries; revoking access alone cannot send a removal policy. Do not use this as a substitute for a managed DNS gateway or full web filter.</p>
+    <p class="role-note left-note"><strong>Block:</strong> supported agents add exact hostnames to the operating system hosts file. <strong>Allow:</strong> removes a CyberShield-managed block for those hostnames. <strong>Warning:</strong> advisory-only; current agents cannot detect visits or show a browser warning, so the hostname stays accessible. For overlapping rules on one device, the most recently created matching rule wins. Hosts-file blocking does not block URL paths, wildcard domains, IP-literal access, or guarantee control of browsers using encrypted DNS / DNS-over-HTTPS. It cannot block specific page content. Removing a policy updates managed entries at the next agent check-in. If a device is offline or revoked, run that platform's local Stop command to clear entries.</p>
   </details>
 {% endblock %}

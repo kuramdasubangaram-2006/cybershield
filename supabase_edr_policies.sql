@@ -10,6 +10,7 @@ BEGIN
             agent_id BIGINT NOT NULL REFERENCES public.endpoint_agents(id) ON DELETE CASCADE,
             name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
             domains_json TEXT NOT NULL DEFAULT '[]',
+            action TEXT NOT NULL DEFAULT 'block' CHECK (action IN ('allow', 'warning', 'block')),
             active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
@@ -28,6 +29,7 @@ BEGIN
             agent_id BIGINT NOT NULL REFERENCES public.endpoint_agents(id) ON DELETE CASCADE,
             name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
             domains_json TEXT NOT NULL DEFAULT '[]',
+            action TEXT NOT NULL DEFAULT 'block' CHECK (action IN ('allow', 'warning', 'block')),
             active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
@@ -39,6 +41,18 @@ BEGIN
          AND agents.user_id = old.user_id
          AND agents.revoked_at IS NULL;
     END IF;
+END $$;
+
+ALTER TABLE public.endpoint_domain_policies
+    ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'block';
+
+DO $$
+BEGIN
+    ALTER TABLE public.endpoint_domain_policies
+        ADD CONSTRAINT endpoint_domain_policies_action_check
+        CHECK (action IN ('allow', 'warning', 'block'));
+EXCEPTION WHEN duplicate_object THEN
+    NULL;
 END $$;
 
 ALTER TABLE public.endpoint_agents

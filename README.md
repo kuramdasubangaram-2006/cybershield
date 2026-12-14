@@ -57,6 +57,8 @@ For hosted 24-hour retention, run `supabase_retention.sql` in the Supabase SQL E
 
 Before deploying multi-platform endpoint agents to an existing Supabase database, run `supabase_multiplatform_agents.sql` once in the Supabase SQL Editor. Existing devices default to Windows. The Agents page then provides Windows, Linux, and macOS setup options. The Linux agent runs as a systemd service; the macOS installer requires `sudo` and installs a system LaunchDaemon. Agents collect only configured event types and selected metadata. Network details appear only when the source operating-system records contain them. Authentication events generally do not include destination endpoints; a related firewall event may be correlated when the device, source address, and time window match.
 
+For existing Web Filtering policies, run `supabase_web_filter_actions.sql` once before deploying the Allow/Warning/Block choices. Existing policies remain Block. The newest matching policy wins per hostname and device. Warning is advisory only; current agents do not detect website visits or display browser warning pages.
+
 ## Hosted deployment
 
 The live app is deployed from the `master` branch of the public GitHub repository through the root `render.yaml` Blueprint. Render stores `DATABASE_URL` as a secret environment variable; the app uses Supabase PostgreSQL for durable account and scan data.

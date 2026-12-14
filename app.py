@@ -916,12 +916,12 @@ def _normalize_policy_domains(value):
 
 def _effective_domain_policy(db, agent_id):
     policies = db.execute(
-        "SELECT id, domains_json FROM endpoint_domain_policies "
+        "SELECT id, domains_json, action FROM endpoint_domain_policies "
         "WHERE agent_id = ? AND active = TRUE ORDER BY id",
         (agent_id,),
     ).fetchall()
     entries = []
-    domains = []
+    actions_by_domain = {}
     for policy in policies:
         try:
             policy_domains = json.loads(policy["domains_json"])
@@ -929,14 +929,26 @@ def _effective_domain_policy(db, agent_id):
             policy_domains = []
         if not isinstance(policy_domains, list):
             policy_domains = []
+        action = policy["action"] if policy["action"] in {"allow", "warning", "block"} else "block"
         for domain in policy_domains:
-            if isinstance(domain, str) and domain not in domains:
-                domains.append(domain)
-        entries.append({"id": policy["id"], "domains": policy_domains})
+            if isinstance(domain, str):
+                # Last created matching rule wins for this device and hostname.
+                actions_by_domain[domain] = action
+        entries.append({"id": policy["id"], "domains": policy_domains, "action": action})
     revision = hashlib.sha256(
         json.dumps(entries, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()[:24]
-    return {"revision": revision, "blocked_domains": domains}
+    domain_actions = [
+        {"domain": domain, "action": action}
+        for domain, action in actions_by_domain.items()
+    ]
+    return {
+        "revision": revision,
+        "blocked_domains": [item["domain"] for item in domain_actions if item["action"] == "block"],
+        "warning_domains": [item["domain"] for item in domain_actions if item["action"] == "warning"],
+        "allowed_domains": [item["domain"] for item in domain_actions if item["action"] == "allow"],
+        "domain_actions": domain_actions,
+    }
 
 
 def _agent_spl_filter(query, is_admin, record_id_expression):
@@ -1741,9 +1753,10 @@ def create_app():
             agent["online"] = _agent_is_online(agent["last_seen_at"])
             desired_policy = _effective_domain_policy(db, agent["id"])
             agent["policy_delivery"] = (
-                "Applied" if agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]
+                ("Applied · warning advisory only" if desired_policy["warning_domains"] else "Applied")
+                if agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]
                 else "Error" if agent["policy_status"] == "error" and agent["policy_revision"] == desired_policy["revision"]
-                else "No policy" if not desired_policy["blocked_domains"] and not agent["policy_revision"]
+                else "No policy" if not desired_policy["domain_actions"] and not agent["policy_revision"]
                 else "Pending"
             )
             if agent["user_id"] != user["id"]:
@@ -1757,7 +1770,7 @@ def create_app():
         }
 
         policies = [dict(row) for row in db.execute(
-            "SELECT policies.id, policies.name, policies.agent_id, policies.domains_json, policies.created_at, "
+            "SELECT policies.id, policies.name, policies.agent_id, policies.domains_json, policies.action, policies.created_at, "
             "agents.name AS agent_name FROM endpoint_domain_policies AS policies "
             "JOIN endpoint_agents AS agents ON agents.id = policies.agent_id "
             "WHERE policies.user_id = ? ORDER BY policies.id DESC",
@@ -1784,12 +1797,15 @@ def create_app():
             abort(400)
         user = get_current_user()
         name = request.form.get("name", "").strip()
+        action = request.form.get("action", "block").strip().lower()
         try:
             agent_id = int(request.form.get("agent_id", ""))
         except ValueError:
             agent_id = None
         if not name or len(name) > 80:
             flash("Enter a policy name up to 80 characters long.", "error")
+        elif action not in {"allow", "warning", "block"}:
+            flash("Choose Allow, Warning, or Block for this policy.", "error")
         elif agent_id is None:
             flash("Choose a device for this policy.", "error")
         else:
@@ -1813,12 +1829,21 @@ def create_app():
                     flash("A device can have at most 10 active domain policies.", "error")
                     return redirect(url_for("edr_xdr_dashboard"))
                 db.execute(
-                    "INSERT INTO endpoint_domain_policies (user_id, agent_id, name, domains_json) "
-                    "VALUES (?, ?, ?, ?)",
-                    (user["id"], agent_id, name, json.dumps(domains, separators=(",", ":"))),
+                    "INSERT INTO endpoint_domain_policies (user_id, agent_id, name, domains_json, action) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (user["id"], agent_id, name, json.dumps(domains, separators=(",", ":")), action),
                 )
                 db.commit()
-                flash("Domain block policy created. The selected device will apply it on its next check-in.", "success")
+                if action == "warning":
+                    flash(
+                        "Warning policy created. It is advisory only: current agents cannot show a browser warning or detect visits. The domain remains accessible.",
+                        "success",
+                    )
+                else:
+                    flash(
+                        f"Domain {action} policy created. The selected device will update its managed hosts entries on its next check-in.",
+                        "success",
+                    )
         return redirect(url_for("edr_xdr_dashboard"))
 
     @app.post("/account/edr-xdr/policies/<int:policy_id>/delete")
@@ -2592,6 +2617,8 @@ def create_app():
             "policy": {
                 "revision": desired_policy["revision"],
                 "blocked_domains": desired_policy["blocked_domains"],
+                "warning_domains": desired_policy["warning_domains"],
+                "allowed_domains": desired_policy["allowed_domains"],
             },
         })
 

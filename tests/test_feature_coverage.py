@@ -313,6 +313,57 @@ class FlaskWorkflowTests(unittest.TestCase):
             deleted = app_module.get_db().execute("SELECT id FROM endpoint_agents WHERE id = ?", (agent["id"],)).fetchone()
         self.assertIsNone(deleted)
 
+    def test_web_filter_allow_warning_block_rules_and_latest_match_wins(self):
+        token = "fixture-web-filter-token"
+        with self.app.app_context():
+            db = app_module.get_db()
+            agent_id = db.execute(
+                "INSERT INTO endpoint_agents (user_id, name, platform, token_hash) VALUES (?, ?, ?, ?) RETURNING id",
+                (self.user_id, "Web filter fixture", "windows", hashlib.sha256(token.encode()).hexdigest()),
+            ).fetchone()["id"]
+            db.commit()
+
+        csrf = self.csrf("/account/edr-xdr")
+        policies = [
+            ("Block rule", "block", "blocked.example"),
+            ("Warning rule", "warning", "warning.example"),
+            ("Allow rule", "allow", "allowed.example"),
+        ]
+        for name, action, domain in policies:
+            response = self.client.post("/account/edr-xdr/policies", data={
+                "csrf_token": csrf, "name": name, "agent_id": str(agent_id),
+                "action": action, "domains": domain,
+            })
+            self.assertEqual(response.status_code, 302)
+
+        response = self.client.post(
+            "/api/agent/events",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"events": []},
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(response.json["policy"]["blocked_domains"], ["blocked.example"])
+        self.assertEqual(response.json["policy"]["warning_domains"], ["warning.example"])
+        self.assertEqual(response.json["policy"]["allowed_domains"], ["allowed.example"])
+
+        response = self.client.post("/account/edr-xdr/policies", data={
+            "csrf_token": csrf, "name": "Later allow", "agent_id": str(agent_id),
+            "action": "allow", "domains": "blocked.example",
+        })
+        self.assertEqual(response.status_code, 302)
+        response = self.client.post(
+            "/api/agent/events",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"events": []},
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertNotIn("blocked.example", response.json["policy"]["blocked_domains"])
+        self.assertIn("blocked.example", response.json["policy"]["allowed_domains"])
+
+        page = self.client.get("/account/edr-xdr")
+        self.assertIn(b"Warning (advisory only)", page.data)
+        self.assertIn(b"current agents cannot detect visits", page.data)
+
     def test_endpoint_investigation_shows_alert_and_attack_candidate_from_agent_event(self):
         token = "fixture-investigation-token"
         with self.app.app_context():
