@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.7.1'
+$AgentVersion = '1.7.2'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -253,8 +253,8 @@ function Start-CyberShieldWebFilterServer {
         }
     }
     Stop-CyberShieldWebFilterServer
-    Add-Type -AssemblyName System.Web.Extensions
-    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ErrorAction Stop
+    $webExtensionsAssembly = [System.Reflection.Assembly]::Load('System.Web.Extensions').Location
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $webExtensionsAssembly -ErrorAction Stop
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -RunWebFilterServer' -f $installedScriptPath
     $process = Start-Process -FilePath $powershell -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$webFilterLogPath.out" -RedirectStandardError "$webFilterLogPath.err"
@@ -273,8 +273,8 @@ function Start-CyberShieldWebFilterServer {
 }
 
 if ($RunWebFilterServer) {
-    Add-Type -AssemblyName System.Web.Extensions
-    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ErrorAction Stop
+    $webExtensionsAssembly = [System.Reflection.Assembly]::Load('System.Web.Extensions').Location
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $webExtensionsAssembly -ErrorAction Stop
     [CyberShieldLocalBlockPageServer]::Run($webFilterConfigPath, $webFilterReadyPath)
     exit 0
 }
