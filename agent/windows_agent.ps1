@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.7.2'
+$AgentVersion = '1.7.3'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -36,6 +36,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
