@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.7.0'
+$AgentVersion = '1.7.1'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -214,7 +214,7 @@ function Initialize-CyberShieldWebFilterCertificate {
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
     $root = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.FriendlyName -eq 'CyberShield Web Filter Root' -and $_.HasPrivateKey } | Sort-Object NotAfter -Descending | Select-Object -First 1
     if (-not $root) {
-        $root = New-SelfSignedCertificate -Subject 'CN=CyberShield Web Filter Root' -FriendlyName 'CyberShield Web Filter Root' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage CertSign, CRLSign, DigitalSignature -TextExtension @('2.5.29.19={critical}{ca=true}') -NotAfter (Get-Date).AddYears(5)
+        $root = New-SelfSignedCertificate -Type Custom -Subject 'CN=CyberShield Web Filter Root' -FriendlyName 'CyberShield Web Filter Root' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage CertSign, CRLSign, DigitalSignature -TextExtension @('2.5.29.19={critical}{text}ca=TRUE&pathlength=0') -NotAfter (Get-Date).AddYears(5)
     }
     $trustedRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $root.Thumbprint | Select-Object -First 1
     if (-not $trustedRoot) {
