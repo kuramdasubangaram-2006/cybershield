@@ -10,26 +10,273 @@ param(
     [int]$IntervalSeconds = 15,
     [switch]$InstallBackground,
     [switch]$Background,
+    [switch]$RunWebFilterServer,
     [switch]$StopBackground,
     [switch]$UninstallBackground
 )
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.6.0'
+$AgentVersion = '1.7.0'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
 $tokenPath = Join-Path $stateDirectory 'windows-agent-token.dat'
 $installedScriptPath = Join-Path $stateDirectory 'windows-agent.ps1'
+$webFilterConfigPath = Join-Path $stateDirectory 'web-filter.json'
+$webFilterPidPath = Join-Path $stateDirectory 'web-filter-server.pid'
+$webFilterReadyPath = Join-Path $stateDirectory 'web-filter-server.ready'
+$webFilterLogPath = Join-Path $stateDirectory 'web-filter-server.log'
 $hostsPath = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $policyBegin = '# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY'
 $policyEnd = '# END CYBERSHIELD DOMAIN BLOCK POLICY'
+
+$webFilterServerSource = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+public static class CyberShieldLocalBlockPageServer
+{
+    private static string configPath;
+    private static readonly List<TcpListener> listeners = new List<TcpListener>();
+
+    public static void Run(string config, string readyPath)
+    {
+        configPath = config;
+        try
+        {
+            StartListener(IPAddress.Loopback, 80, false);
+            StartListener(IPAddress.Loopback, 443, true);
+            if (Socket.OSSupportsIPv6)
+            {
+                StartListener(IPAddress.IPv6Loopback, 80, false);
+                StartListener(IPAddress.IPv6Loopback, 443, true);
+            }
+            File.WriteAllText(readyPath, System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+            while (true) Thread.Sleep(1000);
+        }
+        catch
+        {
+            foreach (TcpListener listener in listeners) try { listener.Stop(); } catch { }
+            throw;
+        }
+    }
+
+    private static void StartListener(IPAddress address, int port, bool tls)
+    {
+        TcpListener listener = new TcpListener(address, port);
+        listener.Start(64);
+        listeners.Add(listener);
+        Thread thread = new Thread(() => AcceptLoop(listener, tls));
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    private static void AcceptLoop(TcpListener listener, bool tls)
+    {
+        while (true)
+        {
+            TcpClient client = null;
+            try
+            {
+                client = listener.AcceptTcpClient();
+                TcpClient accepted = client;
+                ThreadPool.QueueUserWorkItem(_ => HandleClient(accepted, tls));
+            }
+            catch { if (client != null) client.Close(); return; }
+        }
+    }
+
+    private static Dictionary<string, object> ReadConfig()
+    {
+        var serializer = new JavaScriptSerializer();
+        return serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(configPath));
+    }
+
+    private static void HandleClient(TcpClient client, bool tls)
+    {
+        using (client)
+        {
+            client.ReceiveTimeout = 10000;
+            client.SendTimeout = 10000;
+            Stream stream = client.GetStream();
+            SslStream secure = null;
+            try
+            {
+                Dictionary<string, object> config = ReadConfig();
+                string thumbprint = Convert.ToString(config.ContainsKey("leaf_thumbprint") ? config["leaf_thumbprint"] : "");
+                if (tls)
+                {
+                    X509Certificate2 certificate = FindCertificate(thumbprint);
+                    if (certificate == null) return;
+                    secure = new SslStream(stream, false);
+                    secure.AuthenticateAsServer(certificate, false, SslProtocols.Tls12, false);
+                    stream = secure;
+                }
+                string request = ReadHeaders(stream);
+                if (String.IsNullOrEmpty(request)) return;
+                string host = ParseHost(request);
+                if (!IsBlocked(config, host))
+                {
+                    WriteResponse(stream, 403, "CyberShield block page", "This local CyberShield listener only serves domains assigned a Block policy.");
+                    return;
+                }
+                string safeHost = WebUtility.HtmlEncode(host);
+                string title = "Website blocked by CyberShield";
+                string html = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + title + "</title>" +
+                    "<style>body{margin:0;background:#081425;color:#e8f3ff;font:16px Segoe UI,Arial,sans-serif;display:grid;min-height:100vh;place-items:center}.card{max-width:650px;margin:24px;padding:36px;border:1px solid #2e607d;border-radius:18px;background:#10233b;box-shadow:0 20px 70px #0008}h1{color:#66d9ff;font-size:30px}p{line-height:1.6}.badge{color:#ffb7c4;border:1px solid #bc4a67;border-radius:99px;padding:7px 12px;display:inline-block}.host{overflow-wrap:anywhere;color:#b9d9ff}a{color:#69dfff}</style>"+
+                    "<main class=\"card\"><span class=\"badge\">CYBERSHIELD WEB FILTER</span><h1>Website blocked by CyberShield</h1><p>Access to <strong class=\"host\">" + safeHost + "</strong> was blocked by a policy set for this device.</p><p>If you think this block is incorrect, contact the person who manages this CyberShield policy.</p><p><a href=\"https://cybershield-kb.onrender.com/account/edr-xdr\">Open CyberShield Web Filtering</a></p></main></html>";
+                WriteResponse(stream, 403, title, html);
+            }
+            catch { }
+            finally { if (secure != null) secure.Dispose(); }
+        }
+    }
+
+    private static X509Certificate2 FindCertificate(string thumbprint)
+    {
+        if (String.IsNullOrWhiteSpace(thumbprint)) return null;
+        using (var store = new X509Store(StoreName.My, StoreLocation.CurrentUser))
+        {
+            store.Open(OpenFlags.ReadOnly);
+            foreach (X509Certificate2 cert in store.Certificates)
+                if (String.Equals(cert.Thumbprint, thumbprint, StringComparison.OrdinalIgnoreCase) && cert.HasPrivateKey) return cert;
+        }
+        return null;
+    }
+
+    private static bool IsBlocked(Dictionary<string, object> config, string host)
+    {
+        if (String.IsNullOrWhiteSpace(host) || !config.ContainsKey("domains")) return false;
+        var domains = config["domains"] as object[];
+        if (domains == null) return false;
+        foreach (object item in domains)
+            if (String.Equals(Convert.ToString(item), host, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static string ReadHeaders(Stream stream)
+    {
+        using (var buffer = new MemoryStream())
+        {
+            int state = 0;
+            for (int i = 0; i < 16384; i++)
+            {
+                int value = stream.ReadByte();
+                if (value < 0) break;
+                buffer.WriteByte((byte)value);
+                state = state == 0 && value == 13 ? 1 : state == 1 && value == 10 ? 2 : state == 2 && value == 13 ? 3 : state == 3 && value == 10 ? 4 : 0;
+                if (state == 4) break;
+            }
+            return Encoding.ASCII.GetString(buffer.ToArray());
+        }
+    }
+
+    private static string ParseHost(string request)
+    {
+        Match match = Regex.Match(request, "(?im)^Host:\\s*([^\\r\\n]+)");
+        if (!match.Success) return "";
+        string host = match.Groups[1].Value.Trim().ToLowerInvariant();
+        if (host.StartsWith("[")) { int close = host.IndexOf(']'); if (close > 0) host = host.Substring(1, close - 1); }
+        else if (host.Contains(":")) host = host.Split(':')[0];
+        return host.TrimEnd('.');
+    }
+
+    private static void WriteResponse(Stream stream, int status, string reason, string html)
+    {
+        byte[] body = Encoding.UTF8.GetBytes(html);
+        string header = "HTTP/1.1 " + status + " " + reason + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n";
+        byte[] head = Encoding.ASCII.GetBytes(header);
+        stream.Write(head, 0, head.Length);
+        stream.Write(body, 0, body.Length);
+        stream.Flush();
+    }
+}
+'@
 
 function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Initialize-CyberShieldWebFilterCertificate {
+    if (-not (Test-Administrator)) { throw 'Run the CyberShield installer as Administrator to set up the local block page.' }
+    New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+    $root = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.FriendlyName -eq 'CyberShield Web Filter Root' -and $_.HasPrivateKey } | Sort-Object NotAfter -Descending | Select-Object -First 1
+    if (-not $root) {
+        $root = New-SelfSignedCertificate -Subject 'CN=CyberShield Web Filter Root' -FriendlyName 'CyberShield Web Filter Root' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -KeyUsage CertSign, CRLSign, DigitalSignature -TextExtension @('2.5.29.19={critical}{ca=true}') -NotAfter (Get-Date).AddYears(5)
+    }
+    $trustedRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $root.Thumbprint | Select-Object -First 1
+    if (-not $trustedRoot) {
+        Write-Host 'CyberShield needs a local certificate so browsers can show its block page for blocked HTTPS sites.' -ForegroundColor Yellow
+        Write-Host 'The certificate is used only to display a block notice for policy-blocked hostnames; the agent does not upload page content.' -ForegroundColor Yellow
+        Write-Host ('Certificate thumbprint: ' + $root.Thumbprint) -ForegroundColor DarkGray
+        $approval = Read-Host 'To trust this certificate for this Windows account, type TRUST'
+        if ($approval -cne 'TRUST') { throw 'Certificate trust was not approved. The installer stopped without enabling branded HTTPS block pages.' }
+        $cerPath = Join-Path $stateDirectory 'cybershield-web-filter-root.cer'
+        Export-Certificate -Cert $root -FilePath $cerPath -Force | Out-Null
+        Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+        Remove-Item -LiteralPath $cerPath -Force -ErrorAction SilentlyContinue
+    }
+    $root.Thumbprint
+}
+
+function Stop-CyberShieldWebFilterServer {
+    if (Test-Path -LiteralPath $webFilterPidPath) {
+        $savedPid = 0
+        if ([int]::TryParse((Get-Content -LiteralPath $webFilterPidPath -Raw -ErrorAction SilentlyContinue), [ref]$savedPid)) {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId = $savedPid" -ErrorAction SilentlyContinue
+            if ($process -and $process.CommandLine -like '*-RunWebFilterServer*' -and $process.CommandLine -like '*CyberShield*') {
+                Stop-Process -Id $savedPid -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Remove-Item -LiteralPath $webFilterPidPath, $webFilterReadyPath -Force -ErrorAction SilentlyContinue
+}
+
+function Start-CyberShieldWebFilterServer {
+    if (Test-Path -LiteralPath $webFilterReadyPath) {
+        $savedPid = 0
+        if ([int]::TryParse((Get-Content -LiteralPath $webFilterReadyPath -Raw -ErrorAction SilentlyContinue), [ref]$savedPid)) {
+            $existingServer = Get-CimInstance Win32_Process -Filter "ProcessId = $savedPid" -ErrorAction SilentlyContinue
+            if ($existingServer -and $existingServer.CommandLine -like '*-RunWebFilterServer*' -and $existingServer.CommandLine -like '*CyberShield*') { return }
+        }
+    }
+    Stop-CyberShieldWebFilterServer
+    Add-Type -AssemblyName System.Web.Extensions
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ErrorAction Stop
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -RunWebFilterServer' -f $installedScriptPath
+    $process = Start-Process -FilePath $powershell -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$webFilterLogPath.out" -RedirectStandardError "$webFilterLogPath.err"
+    Set-Content -LiteralPath $webFilterPidPath -Value $process.Id -Encoding ascii -NoNewline
+    $deadline = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $webFilterReadyPath)) {
+        if ($process.HasExited) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not (Test-Path -LiteralPath $webFilterReadyPath)) {
+        $serverError = Get-Content -LiteralPath "$webFilterLogPath.err" -Raw -ErrorAction SilentlyContinue
+        Stop-CyberShieldWebFilterServer
+        if ($serverError) { throw ('Could not start the local CyberShield block page service: ' + (($serverError -replace '[\x00-\x1f]+', ' ').Trim())) }
+        throw 'Could not start the local CyberShield block page service. Ports 80 or 443 may already be in use.'
+    }
+}
+
+if ($RunWebFilterServer) {
+    Add-Type -AssemblyName System.Web.Extensions
+    Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ErrorAction Stop
+    [CyberShieldLocalBlockPageServer]::Run($webFilterConfigPath, $webFilterReadyPath)
+    exit 0
 }
 
 function Remove-CyberShieldManagedDomainBlocks {
@@ -39,9 +286,9 @@ function Remove-CyberShieldManagedDomainBlocks {
         $endCount = [regex]::Matches($original, '(?m)^# END CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
         if ($beginCount -ne $endCount -or $beginCount -gt 1) {
             Write-Warning 'CyberShield hosts-file markers are inconsistent; the hosts file was left unchanged.'
-            return
+            return $false
         }
-        if (-not $beginCount) { return }
+        if (-not $beginCount) { return $true }
         $pattern = '(?ms)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\r?\n.*?^# END CYBERSHIELD DOMAIN BLOCK POLICY\r?\n?'
         $updated = [regex]::Replace($original, $pattern, '')
         $temporaryPath = Join-Path (Split-Path -Parent $hostsPath) ('hosts.cybershield-' + [guid]::NewGuid().ToString('N') + '.tmp')
@@ -50,8 +297,9 @@ function Remove-CyberShieldManagedDomainBlocks {
         catch { Move-Item -LiteralPath $temporaryPath -Destination $hostsPath -Force }
         finally { Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue }
         try { Clear-DnsClientCache -ErrorAction Stop } catch { }
+        return $true
     }
-    catch { Write-Warning ('Could not remove CyberShield-managed domain entries: ' + $_.Exception.Message) }
+    catch { Write-Warning ('Could not remove CyberShield-managed domain entries: ' + $_.Exception.Message); return $false }
 }
 
 if ($StopBackground -or $UninstallBackground) {
@@ -63,10 +311,24 @@ if ($StopBackground -or $UninstallBackground) {
         Write-Host $(if ($UninstallBackground) { 'CyberShield background monitoring was uninstalled.' } else { 'CyberShield background monitoring was stopped.' }) -ForegroundColor Cyan
     }
     else { Write-Host 'The CyberShield background task is not installed.' -ForegroundColor Yellow }
-    Remove-CyberShieldManagedDomainBlocks
+    $blocksRemoved = Remove-CyberShieldManagedDomainBlocks
+    if (-not $blocksRemoved) { throw 'CyberShield left the local block page and certificate in place because it could not safely remove its hosts-file entries. Fix the hosts file, then retry Stop or Uninstall.' }
+    Stop-CyberShieldWebFilterServer
     if ($UninstallBackground) {
+        if (Test-Path -LiteralPath $webFilterConfigPath) {
+            try {
+                $filterConfig = Get-Content -LiteralPath $webFilterConfigPath -Raw | ConvertFrom-Json
+                foreach ($thumbprint in @($filterConfig.leaf_thumbprint, $filterConfig.root_thumbprint)) {
+                    if ($thumbprint) {
+                        Get-ChildItem Cert:\CurrentUser\My, Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $thumbprint | Remove-Item -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+            catch { Write-Warning 'Could not remove all CyberShield web-filter certificates. Remove the certificate with the CyberShield Web Filter Root friendly name from Current User certificate stores.' }
+        }
         Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $installedScriptPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $webFilterConfigPath, $webFilterPidPath, $webFilterReadyPath, "$webFilterLogPath.out", "$webFilterLogPath.err" -Force -ErrorAction SilentlyContinue
     }
     exit 0
 }
@@ -105,6 +367,18 @@ if ($agentToken -notmatch '^[A-Za-z0-9_-]{32,128}$') {
 
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 if ($InstallBackground) {
+    $rootThumbprint = Initialize-CyberShieldWebFilterCertificate
+    $existingFilterConfig = @{ domains = @(); root_thumbprint = $rootThumbprint; leaf_thumbprint = '' }
+    if (Test-Path -LiteralPath $webFilterConfigPath) {
+        try {
+            $savedFilterConfig = Get-Content -LiteralPath $webFilterConfigPath -Raw | ConvertFrom-Json
+            if ($savedFilterConfig.domains) { $existingFilterConfig.domains = @($savedFilterConfig.domains) }
+            if ($savedFilterConfig.leaf_thumbprint) { $existingFilterConfig.leaf_thumbprint = [string]$savedFilterConfig.leaf_thumbprint }
+        }
+        catch { }
+    }
+    $existingFilterConfig.root_thumbprint = $rootThumbprint
+    [System.IO.File]::WriteAllText($webFilterConfigPath, ($existingFilterConfig | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
     # A previous instance may still hold an older (possibly revoked) token in memory.
     # The task uses IgnoreNew, so starting it again without stopping that instance
     # would leave the stale process running after updating the saved token.
@@ -222,6 +496,36 @@ function Update-CyberShieldDomainPolicy {
         if (-not $normalizedDomains.Contains($domain)) { $normalizedDomains.Add($domain) }
     }
     try {
+        $filterConfig = @{ domains = @(); root_thumbprint = ''; leaf_thumbprint = '' }
+        if (Test-Path -LiteralPath $webFilterConfigPath) {
+            $savedConfig = Get-Content -LiteralPath $webFilterConfigPath -Raw | ConvertFrom-Json
+            if ($savedConfig.domains) { $filterConfig.domains = @($savedConfig.domains) }
+            if ($savedConfig.root_thumbprint) { $filterConfig.root_thumbprint = [string]$savedConfig.root_thumbprint }
+            if ($savedConfig.leaf_thumbprint) { $filterConfig.leaf_thumbprint = [string]$savedConfig.leaf_thumbprint }
+        }
+        if ($normalizedDomains.Count -gt 0) {
+            $rootCert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $filterConfig.root_thumbprint | Select-Object -First 1
+            $trustedRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $filterConfig.root_thumbprint | Select-Object -First 1
+            if (-not $rootCert -or -not $trustedRoot) { throw 'The CyberShield HTTPS block-page certificate is not trusted for this Windows account. Reinstall the agent and approve the certificate prompt.' }
+            $oldDomainKey = (@($filterConfig.domains) | Sort-Object) -join ','
+            $newDomainKey = (@($normalizedDomains.ToArray()) | Sort-Object) -join ','
+            $oldLeaf = if ($filterConfig.leaf_thumbprint) { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $filterConfig.leaf_thumbprint | Select-Object -First 1 } else { $null }
+            if ($oldDomainKey -cne $newDomainKey -or -not $oldLeaf -or $oldLeaf.NotAfter -lt (Get-Date).AddDays(7)) {
+                if ($filterConfig.leaf_thumbprint) {
+                    Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $filterConfig.leaf_thumbprint | Remove-Item -Force -ErrorAction SilentlyContinue
+                }
+                $leafCert = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject 'CN=CyberShield Block Page' -FriendlyName 'CyberShield Block Page' -DnsName $normalizedDomains.ToArray() -Signer $rootCert -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -NotAfter (Get-Date).AddMonths(6)
+                $filterConfig.leaf_thumbprint = $leafCert.Thumbprint
+            }
+            $filterConfig.domains = @($normalizedDomains.ToArray())
+            [System.IO.File]::WriteAllText($webFilterConfigPath, ($filterConfig | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+            Start-CyberShieldWebFilterServer
+        }
+        else {
+            $filterConfig.domains = @()
+            [System.IO.File]::WriteAllText($webFilterConfigPath, ($filterConfig | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
+            Stop-CyberShieldWebFilterServer
+        }
         $original = [System.IO.File]::ReadAllText($hostsPath)
         $beginCount = [regex]::Matches($original, '(?m)^# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
         $endCount = [regex]::Matches($original, '(?m)^# END CYBERSHIELD DOMAIN BLOCK POLICY\s*$').Count
@@ -232,8 +536,8 @@ function Update-CyberShieldDomainPolicy {
             if ($updated.Length -gt 0 -and -not $updated.EndsWith("`n")) { $updated += [Environment]::NewLine }
             $updated += $policyBegin + [Environment]::NewLine
             foreach ($domain in $normalizedDomains) {
-                $updated += "0.0.0.0 $domain" + [Environment]::NewLine
-                $updated += ":: $domain" + [Environment]::NewLine
+                $updated += "127.0.0.1 $domain" + [Environment]::NewLine
+                $updated += "::1 $domain" + [Environment]::NewLine
             }
             $updated += $policyEnd + [Environment]::NewLine
         }
