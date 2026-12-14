@@ -886,6 +886,26 @@ def _agent_version_at_least(value, minimum):
     return current + (0,) * (width - len(current)) >= required + (0,) * (width - len(required))
 
 
+def _agent_release_versions():
+    agent_dir = Path(__file__).resolve().parent / "agent"
+    patterns = {
+        "windows": re.compile(r"(?m)^\$AgentVersion\s*=\s*'([^']+)'"),
+        "linux": re.compile(r'(?m)^VERSION\s*=\s*"([^"]+)"'),
+        "macos": re.compile(r'(?m)^VERSION\s*=\s*"([^"]+)"'),
+    }
+    filenames = {"windows": "windows_agent.ps1", "linux": "linux_agent.py", "macos": "macos_agent.py"}
+    versions = {}
+    for platform, filename in filenames.items():
+        try:
+            source = (agent_dir / filename).read_text(encoding="utf-8")
+        except OSError:
+            versions[platform] = "unknown"
+            continue
+        match = patterns[platform].search(source)
+        versions[platform] = match.group(1) if match else "unknown"
+    return versions
+
+
 def _normalize_policy_domains(value):
     """Accept exact DNS hostnames only; policies never contain URLs or commands."""
     if not isinstance(value, str):
@@ -1728,6 +1748,7 @@ def create_app():
             agents=agents,
             new_agent_token=new_agent_token,
             selected_platform=selected_platform,
+            agent_versions=_agent_release_versions(),
         )
 
     @app.get("/account/windows-dashboard")
@@ -1921,7 +1942,10 @@ def create_app():
     @login_required
     def download_windows_agent():
         agent_path = Path(app.root_path) / "agent" / "windows_agent.ps1"
-        return send_file(agent_path, as_attachment=True, download_name="cybershield-windows-agent.ps1", mimetype="text/plain")
+        response = send_file(agent_path, as_attachment=True, download_name="cybershield-windows-agent.ps1", mimetype="text/plain", max_age=0)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
 
     @app.get("/account/agents/linux-agent.py")
     @login_required
@@ -1942,7 +1966,10 @@ def create_app():
     @login_required
     def download_macos_agent():
         agent_path = Path(app.root_path) / "agent" / "macos_agent.py"
-        return send_file(agent_path, as_attachment=True, download_name="cybershield-macos-agent.py", mimetype="text/x-python")
+        response = send_file(agent_path, as_attachment=True, download_name="cybershield-macos-agent.py", mimetype="text/x-python", max_age=0)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
 
     @app.get("/account/agents/report.pdf")
     @login_required

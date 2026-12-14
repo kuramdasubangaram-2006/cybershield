@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.8.0'
+$AgentVersion = '1.8.1'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -52,7 +52,7 @@ public static class CyberShieldLocalBlockPageServer
     private static readonly Dictionary<string, string> continueTokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private static readonly object tokenLock = new object();
 
-    public static void Run(string config, string readyPath)
+    public static void Run(string config, string readyPath, string version)
     {
         configPath = config;
         try
@@ -64,7 +64,7 @@ public static class CyberShieldLocalBlockPageServer
                 StartListener(IPAddress.IPv6Loopback, 80, false);
                 StartListener(IPAddress.IPv6Loopback, 443, true);
             }
-            File.WriteAllText(readyPath, System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+            File.WriteAllText(readyPath, version + "|" + System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
             while (true) Thread.Sleep(1000);
         }
         catch
@@ -343,7 +343,11 @@ function Initialize-CyberShieldWebFilterCertificate {
 function Stop-CyberShieldWebFilterServer {
     if (Test-Path -LiteralPath $webFilterPidPath) {
         $savedPid = 0
-        if ([int]::TryParse((Get-Content -LiteralPath $webFilterPidPath -Raw -ErrorAction SilentlyContinue), [ref]$savedPid)) {
+        $readyValue = [string](Get-Content -LiteralPath $webFilterPidPath -Raw -ErrorAction SilentlyContinue)
+        $readyValue = $readyValue.Trim()
+        $readyParts = $readyValue -split '\|', 2
+        $pidText = if ($readyParts.Count -eq 2) { $readyParts[1] } else { $readyValue }
+        if ([int]::TryParse($pidText, [ref]$savedPid)) {
             $process = Get-CimInstance Win32_Process -Filter "ProcessId = $savedPid" -ErrorAction SilentlyContinue
             if ($process -and $process.CommandLine -like '*-RunWebFilterServer*' -and $process.CommandLine -like '*CyberShield*') {
                 Stop-Process -Id $savedPid -Force -ErrorAction SilentlyContinue
@@ -355,8 +359,10 @@ function Stop-CyberShieldWebFilterServer {
 
 function Start-CyberShieldWebFilterServer {
     if (Test-Path -LiteralPath $webFilterReadyPath) {
+        $readyParts = ((Get-Content -LiteralPath $webFilterReadyPath -Raw -ErrorAction SilentlyContinue) -split '\|', 2)
+        $savedVersion = if ($readyParts.Count -eq 2) { $readyParts[0] } else { '' }
         $savedPid = 0
-        if ([int]::TryParse((Get-Content -LiteralPath $webFilterReadyPath -Raw -ErrorAction SilentlyContinue), [ref]$savedPid)) {
+        if ($savedVersion -eq $AgentVersion -and $readyParts.Count -eq 2 -and [int]::TryParse($readyParts[1], [ref]$savedPid)) {
             $existingServer = Get-CimInstance Win32_Process -Filter "ProcessId = $savedPid" -ErrorAction SilentlyContinue
             if ($existingServer -and $existingServer.CommandLine -like '*-RunWebFilterServer*' -and $existingServer.CommandLine -like '*CyberShield*') { return }
         }
@@ -398,7 +404,7 @@ if ($RunWebFilterServer) {
         [System.Text.RegularExpressions.Regex].Assembly.Location
     ) | Select-Object -Unique
     Add-Type -TypeDefinition $webFilterServerSource -Language CSharp -ReferencedAssemblies $serverAssemblies -ErrorAction Stop
-    [CyberShieldLocalBlockPageServer]::Run($webFilterConfigPath, $webFilterReadyPath)
+    [CyberShieldLocalBlockPageServer]::Run($webFilterConfigPath, $webFilterReadyPath, $AgentVersion)
     exit 0
 }
 

@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 APP_DIR = Path("/Library/Application Support/CyberShield")
 SCRIPT_PATH = APP_DIR / "macos_agent.py"
 TOKEN_PATH = APP_DIR / "device-token"
@@ -65,12 +65,18 @@ def launchctl(*args, check=False):
 def install():
     admin_required()
     old_token = ""
+    try:
+        old_token = TOKEN_PATH.read_text(encoding="utf-8").strip() if TOKEN_PATH.is_file() else ""
+    except OSError:
+        old_token = ""
     sudo_user = os.environ.get("SUDO_USER")
     if sudo_user and sudo_user != "root":
         try:
             old_home = Path(pwd.getpwnam(sudo_user).pw_dir)
             old_app_dir = old_home / "Library" / "Application Support" / "CyberShield"
-            old_token = (old_app_dir / "device-token").read_text(encoding="utf-8").strip()
+            legacy_token_path = old_app_dir / "device-token"
+            if legacy_token_path.is_file():
+                old_token = legacy_token_path.read_text(encoding="utf-8").strip()
             old_plist = old_home / "Library" / "LaunchAgents" / "com.cybershield.agent.plist"
             if old_plist.exists():
                 launchctl("bootout", f"gui/{pwd.getpwnam(sudo_user).pw_uid}", str(old_plist))
@@ -78,7 +84,7 @@ def install():
             if old_app_dir.exists():
                 shutil.rmtree(old_app_dir, ignore_errors=True)
         except (KeyError, OSError):
-            old_token = ""
+            pass
     prompt = ("Paste the private device token (input is hidden; press Enter to reuse this Mac's existing token): "
               if old_token else "Paste the private device token (input is hidden): ")
     token = getpass.getpass(prompt).strip() or old_token
