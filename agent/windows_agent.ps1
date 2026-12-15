@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$AgentVersion = '1.8.1'
+$AgentVersion = '1.8.2'
 $TaskName = 'CyberShieldWindowsAgent'
 $stateDirectory = Join-Path $env:LOCALAPPDATA 'CyberShield'
 $statePath = Join-Path $stateDirectory 'windows-agent-state.json'
@@ -746,16 +746,44 @@ while ($true) {
     foreach ($channel in $channels) {
         $cursor = [long]$state.Cursors[$channel.Key]
         $nextCursors[$channel.Key] = $cursor
+        $channelRecords = [System.Collections.Generic.List[object]]::new()
+        $channelReadFailed = $false
         try {
-            # One simple XPath Select per ID avoids Windows' per-expression XPath
-            # complexity limit. -Oldest makes capped batches advance the cursor
-            # through the backlog without skipping older matching events.
-            $selects = ($channel.Ids | ForEach-Object {
-                '<Select Path="{0}">*[System[(EventID={1}) and (EventRecordID &gt; {2})]]</Select>' -f $channel.Name, $_, $cursor
-            }) -join ''
-            $filterXml = '<QueryList><Query Id="0">{0}</Query></QueryList>' -f $selects
-            $records = @(Get-WinEvent -FilterXml $filterXml -MaxEvents $channelBatchLimit -Oldest -ErrorAction Stop)
-            if ($records.Count -ge $channelBatchLimit) { $backlogDetected = $true }
+            # Read bounded ID groups independently, then merge by EventRecordID.
+            # This prevents a busy channel (especially Security 5156 firewall
+            # events) or selector ordering from advancing the shared cursor past
+            # lower-record-ID authentication events such as 4625. Each XPath has
+            # at most 14 ID alternatives, safely below Windows' XPath limits.
+            $idGroups = @()
+            for ($idOffset = 0; $idOffset -lt $channel.Ids.Count; $idOffset += 14) {
+                $idEnd = [Math]::Min($idOffset + 13, $channel.Ids.Count - 1)
+                $idGroups += ,@($channel.Ids[$idOffset..$idEnd])
+            }
+            foreach ($idGroup in $idGroups) {
+                $idPredicate = ($idGroup | ForEach-Object { "EventID=$([int]$_)" }) -join ' or '
+                $xpath = '*[System[({0}) and (EventRecordID &gt; {1})]]' -f $idPredicate, $cursor
+                $filterXml = '<QueryList><Query Id="0"><Select Path="{0}">{1}</Select></Query></QueryList>' -f $channel.Name, $xpath
+                try {
+                    $groupRecords = @(Get-WinEvent -FilterXml $filterXml -MaxEvents $channelBatchLimit -Oldest -ErrorAction Stop)
+                    if ($groupRecords.Count -ge $channelBatchLimit) { $backlogDetected = $true }
+                    foreach ($groupRecord in $groupRecords) { $channelRecords.Add($groupRecord) }
+                }
+                catch {
+                    $noMatchingEvents = $_.FullyQualifiedErrorId -match 'NoMatchingEventsFound' -or
+                        $_.Exception.Message -match 'No events were found that match'
+                    if (-not $noMatchingEvents) {
+                        $channelReadFailed = $true
+                        Write-Warning "Could not read new events from '$($channel.Name)' (ID group): $($_.Exception.Message)"
+                        break
+                    }
+                }
+            }
+            if ($channelReadFailed) {
+                $warningChannels.Add($channel.Key)
+                continue
+            }
+            $records = @($channelRecords | Sort-Object { [long]$_.RecordId } | Select-Object -First $channelBatchLimit)
+            if ($channelRecords.Count -ge $channelBatchLimit) { $backlogDetected = $true }
             foreach ($record in $records) {
                 $networkEvent = $record.Id -in $firewallEventIds
                 # Parse fields only for records that can supply network metadata.
