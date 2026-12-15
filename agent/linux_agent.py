@@ -5,31 +5,50 @@ import datetime as dt
 import errno
 import getpass
 import hashlib
+import html
+import http.server
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
 TOKEN_PATH = STATE_DIR / "device-token"
 STATE_PATH = STATE_DIR / "state.json"
+WEB_FILTER_DIR = STATE_DIR / "web-filter"
+WEB_FILTER_CA_KEY = WEB_FILTER_DIR / "root-ca.key"
+WEB_FILTER_CA_CERT = WEB_FILTER_DIR / "root-ca.crt"
+WEB_FILTER_LEAF_KEY = WEB_FILTER_DIR / "block-page.key"
+WEB_FILTER_LEAF_CERT = WEB_FILTER_DIR / "block-page.crt"
+FIREFOX_POLICY_PATH = Path("/etc/firefox/policies/policies.json")
+SYSTEM_CA_CERT = Path("/usr/local/share/ca-certificates/cybershield-web-filter.crt")
+FIREFOX_TRUST_MODULE_NAME = "CyberShield System Trust"
 UNIT_PATH = Path("/etc/systemd/system/cybershield-agent.service")
 HOSTS_PATH = Path("/etc/hosts")
 POLICY_BEGIN = "# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY"
 POLICY_END = "# END CYBERSHIELD DOMAIN BLOCK POLICY"
+BLOCK_PAGE_SERVERS = []
+BLOCK_PAGE_DOMAINS = set()
+BLOCK_PAGE_CERT_DOMAINS = set()
+BLOCK_PAGE_LOADED_CERT_DOMAINS = set()
+BLOCK_PAGE_CERT_CHECK_AT = 0.0
+BLOCK_PAGE_LOCK = threading.RLock()
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
 AUDIT_LOG_PATH = Path("/var/log/audit/audit.log")
 AUDIT_TYPE_IDS = {
@@ -77,6 +96,250 @@ def secure_write(path, content, mode=0o600):
     os.chmod(path, mode)
 
 
+def _run_checked(command, error_message):
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise RuntimeError((error_message + (": " + detail if detail else ""))[:220])
+    return result
+
+
+def _ensure_web_filter_certificate():
+    WEB_FILTER_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(WEB_FILTER_DIR, 0o700)
+    if WEB_FILTER_CA_CERT.is_file() and WEB_FILTER_CA_KEY.is_file():
+        return
+    WEB_FILTER_CA_CERT.unlink(missing_ok=True)
+    WEB_FILTER_CA_KEY.unlink(missing_ok=True)
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise RuntimeError("OpenSSL is required for CyberShield HTTPS block pages. Install openssl and run the agent installer again.")
+    config = WEB_FILTER_DIR / "root-ca.cnf"
+    config.write_text(
+        "[req]\ndistinguished_name=dn\nx509_extensions=ca\nprompt=no\n"
+        "[dn]\nCN=CyberShield Linux Web Filter Root\n"
+        "[ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\n"
+        "keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n",
+        encoding="utf-8",
+    )
+    os.chmod(config, 0o600)
+    _run_checked([
+        openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1825",
+        "-keyout", str(WEB_FILTER_CA_KEY), "-out", str(WEB_FILTER_CA_CERT),
+        "-config", str(config),
+    ], "Could not create the CyberShield local certificate")
+    os.chmod(WEB_FILTER_CA_KEY, 0o600)
+    os.chmod(WEB_FILTER_CA_CERT, 0o644)
+    config.unlink(missing_ok=True)
+
+
+def _install_firefox_ca_policy():
+    module_candidates = [
+        Path("/usr/lib/p11-kit-trust.so"),
+        Path("/usr/lib64/pkcs11/p11-kit-trust.so"),
+        *Path("/usr/lib").glob("*/pkcs11/p11-kit-trust.so"),
+    ]
+    module_path = next((path for path in module_candidates if path.is_file()), None)
+    if not module_path:
+        raise RuntimeError("Firefox's p11-kit trust module was not found. Install the system p11-kit trust module and retry.")
+    try:
+        policy = json.loads(FIREFOX_POLICY_PATH.read_text(encoding="utf-8")) if FIREFOX_POLICY_PATH.exists() else {"policies": {}}
+        if not isinstance(policy, dict) or not isinstance(policy.get("policies", {}), dict):
+            raise ValueError("Firefox policies.json has an unexpected format.")
+        policies = policy.setdefault("policies", {})
+        devices = policies.setdefault("SecurityDevices", {})
+        if not isinstance(devices, dict):
+            raise ValueError("Firefox SecurityDevices policy is not an object.")
+        additions = devices.setdefault("Add", {})
+        if not isinstance(additions, dict):
+            raise ValueError("Firefox SecurityDevices Add policy is not an object.")
+        existing_module = additions.get(FIREFOX_TRUST_MODULE_NAME)
+        if existing_module and existing_module != str(module_path):
+            raise ValueError("A different Firefox module already uses CyberShield's trust-module name.")
+        additions[FIREFOX_TRUST_MODULE_NAME] = str(module_path)
+        FIREFOX_POLICY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        secure_write(FIREFOX_POLICY_PATH, json.dumps(policy, indent=2) + "\n", 0o644)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        raise RuntimeError("Could not safely add Firefox's system trust module policy: " + str(error)) from error
+
+
+def trust_web_filter_certificate():
+    _ensure_web_filter_certificate()
+    try:
+        installed_policy = json.loads(FIREFOX_POLICY_PATH.read_text(encoding="utf-8"))
+        installed_devices = installed_policy.get("policies", {}).get("SecurityDevices", {}).get("Add", {})
+    except (OSError, json.JSONDecodeError, AttributeError):
+        installed_devices = {}
+    existing_module_path = installed_devices.get(FIREFOX_TRUST_MODULE_NAME) if isinstance(installed_devices, dict) else None
+    if (SYSTEM_CA_CERT.exists() and existing_module_path and Path(existing_module_path).name == "p11-kit-trust.so"
+            and Path(existing_module_path).is_file()):
+        subprocess.run(["update-ca-certificates"], capture_output=True, text=True, timeout=30)
+        return
+    print("CyberShield will install a local certificate so Firefox can show branded notices for policy-blocked HTTPS sites.")
+    print("The local page does not forward website traffic or upload page content. This adds CyberShield's root certificate to the system trust store and configures Firefox to read that store.")
+    print("Certificate SHA-256:", hashlib.sha256(WEB_FILTER_CA_CERT.read_bytes()).hexdigest().upper())
+    if getpass.getpass("Type TRUST to install this certificate. Any other input cancels the agent update: ").strip() != "TRUST":
+        raise SystemExit("Certificate trust was not approved. Agent installation stopped; existing agent configuration was not replaced.")
+    SYSTEM_CA_CERT.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(WEB_FILTER_CA_CERT, SYSTEM_CA_CERT)
+    os.chmod(SYSTEM_CA_CERT, 0o644)
+    _run_checked(["update-ca-certificates"], "Could not update the Linux system certificate store")
+    _install_firefox_ca_policy()
+
+
+def remove_web_filter_certificate():
+    SYSTEM_CA_CERT.unlink(missing_ok=True)
+    if FIREFOX_POLICY_PATH.exists():
+        try:
+            policy = json.loads(FIREFOX_POLICY_PATH.read_text(encoding="utf-8"))
+            policies = policy.get("policies", {})
+            devices = policies.get("SecurityDevices", {}) if isinstance(policies, dict) else {}
+            additions = devices.get("Add", {}) if isinstance(devices, dict) else {}
+            if isinstance(additions, dict):
+                installed_module = additions.get(FIREFOX_TRUST_MODULE_NAME)
+                if isinstance(installed_module, str) and Path(installed_module).name == "p11-kit-trust.so":
+                    additions.pop(FIREFOX_TRUST_MODULE_NAME, None)
+                if not additions:
+                    devices.pop("Add", None)
+                if not devices:
+                    policies.pop("SecurityDevices", None)
+                if not policies:
+                    policy.pop("policies", None)
+                secure_write(FIREFOX_POLICY_PATH, json.dumps(policy, indent=2) + "\n", 0o644)
+        except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+            print("Warning: Firefox policy file was left unchanged because it could not be safely read.", file=sys.stderr)
+    if shutil.which("update-ca-certificates"):
+        subprocess.run(["update-ca-certificates"], capture_output=True, text=True, timeout=30)
+
+
+def _make_block_page(domain):
+    safe_domain = html.escape(domain, quote=True)
+    return ("<!doctype html><html lang='en'><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Website blocked by CyberShield</title>"
+            "<style>body{margin:0;background:#071426;color:#f1f6ff;font:16px system-ui,sans-serif;display:grid;min-height:100vh;place-items:center}"
+            "main{box-sizing:border-box;width:min(760px,92vw);padding:40px;border:1px solid #286082;border-radius:20px;background:#10253d}"
+            ".tag{display:inline-block;border:1px solid #ef5676;color:#ff8197;border-radius:24px;padding:10px 16px}"
+            "h1{color:#5bd6ff}a{color:#5bd6ff}</style><main><span class='tag'>CYBERSHIELD WEB FILTER</span>"
+            "<h1>Website blocked by CyberShield</h1><p>Access to <strong>" + safe_domain +
+            "</strong> was blocked by a policy set for this device.</p><p>If you think this block is incorrect, contact the person who manages this CyberShield policy.</p></main></html>")
+
+
+def _generate_block_page_certificate(domains):
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise RuntimeError("OpenSSL is required to serve branded HTTPS block pages.")
+    WEB_FILTER_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    extension_file = WEB_FILTER_DIR / "block-page.cnf"
+    alt_names = "\n".join(f"DNS.{index}= {domain}" for index, domain in enumerate(domains, 1))
+    extension_file.write_text(
+        "[server]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+        "subjectAltName=@names\n[names]\n" + alt_names + "\n",
+        encoding="utf-8",
+    )
+    os.chmod(extension_file, 0o600)
+    csr = WEB_FILTER_DIR / "block-page.csr"
+    _run_checked([openssl, "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", str(WEB_FILTER_LEAF_KEY),
+                  "-out", str(csr), "-subj", "/CN=CyberShield Website Block Page"],
+                 "Could not create the local block-page certificate")
+    _run_checked([openssl, "x509", "-req", "-in", str(csr), "-CA", str(WEB_FILTER_CA_CERT), "-CAkey", str(WEB_FILTER_CA_KEY),
+                  "-CAcreateserial", "-out", str(WEB_FILTER_LEAF_CERT), "-days", "365", "-sha256",
+                  "-extfile", str(extension_file), "-extensions", "server"],
+                 "Could not sign the local block-page certificate")
+    os.chmod(WEB_FILTER_LEAF_KEY, 0o600)
+    os.chmod(WEB_FILTER_LEAF_CERT, 0o644)
+    csr.unlink(missing_ok=True)
+    extension_file.unlink(missing_ok=True)
+
+
+class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        host = (self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower().rstrip("."))
+        with BLOCK_PAGE_LOCK:
+            allowed = host in BLOCK_PAGE_DOMAINS
+        if not allowed:
+            body = b"CyberShield local web filter."
+            self.send_response(404)
+        else:
+            body = _make_block_page(host).encode("utf-8")
+            self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_POST = do_GET
+
+    def log_message(self, _format, *_args):
+        return
+
+
+def _start_block_page_servers(domains):
+    global BLOCK_PAGE_SERVERS, BLOCK_PAGE_DOMAINS, BLOCK_PAGE_CERT_DOMAINS, BLOCK_PAGE_LOADED_CERT_DOMAINS, BLOCK_PAGE_CERT_CHECK_AT
+    if not domains:
+        with BLOCK_PAGE_LOCK:
+            BLOCK_PAGE_DOMAINS = set()
+        return
+    cert_changed = (set(domains) != BLOCK_PAGE_CERT_DOMAINS
+                    or not WEB_FILTER_LEAF_CERT.is_file()
+                    or not WEB_FILTER_LEAF_KEY.is_file())
+    now = time.monotonic()
+    if not cert_changed and now >= BLOCK_PAGE_CERT_CHECK_AT:
+        openssl = shutil.which("openssl")
+        if not openssl:
+            raise RuntimeError("OpenSSL is required to verify the local HTTPS block-page certificate.")
+        check = subprocess.run([openssl, "x509", "-checkend", "2592000", "-noout", "-in", str(WEB_FILTER_LEAF_CERT)],
+                               capture_output=True, text=True, timeout=10)
+        cert_changed = check.returncode != 0
+        BLOCK_PAGE_CERT_CHECK_AT = now + 6 * 60 * 60
+    if cert_changed:
+        _generate_block_page_certificate(domains)
+        BLOCK_PAGE_CERT_DOMAINS = set(domains)
+        BLOCK_PAGE_CERT_CHECK_AT = now + 6 * 60 * 60
+    if not BLOCK_PAGE_SERVERS:
+        class LocalThreadingHTTPServer(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        class LocalIPv6ThreadingHTTPServer(LocalThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        try:
+            servers = []
+            for server_class, address in ((LocalThreadingHTTPServer, "127.0.0.1"), (LocalIPv6ThreadingHTTPServer, "::1")):
+                servers.append(server_class((address, 80), _BlockPageHandler))
+                servers.append(server_class((address, 443), _BlockPageHandler))
+            tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_context.load_cert_chain(str(WEB_FILTER_LEAF_CERT), str(WEB_FILTER_LEAF_KEY))
+            for server in servers:
+                if server.server_port == 443:
+                    server.socket = tls_context.wrap_socket(server.socket, server_side=True)
+        except OSError as error:
+            for server in locals().get("servers", []):
+                if server:
+                    server.server_close()
+            raise RuntimeError("Could not start CyberShield's local web-filter page on ports 80/443; another service may be using them: " + str(error)) from error
+        BLOCK_PAGE_SERVERS = servers
+        BLOCK_PAGE_LOADED_CERT_DOMAINS = set(domains)
+        for server in BLOCK_PAGE_SERVERS:
+            threading.Thread(target=server.serve_forever, name="cybershield-block-page", daemon=True).start()
+    else:
+        if BLOCK_PAGE_LOADED_CERT_DOMAINS != BLOCK_PAGE_CERT_DOMAINS:
+            for server in BLOCK_PAGE_SERVERS:
+                if getattr(server, "server_port", None) == 443:
+                    server.socket.context.load_cert_chain(str(WEB_FILTER_LEAF_CERT), str(WEB_FILTER_LEAF_KEY))
+            BLOCK_PAGE_LOADED_CERT_DOMAINS = set(BLOCK_PAGE_CERT_DOMAINS)
+    with BLOCK_PAGE_LOCK:
+        BLOCK_PAGE_DOMAINS = set(domains)
+
+
 def install():
     admin_required()
     try:
@@ -90,6 +353,7 @@ def install():
     token = getpass.getpass(prompt).strip() or existing_token
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         raise SystemExit("The device token format is invalid. Copy the full token from CyberShield and try again.")
+    trust_web_filter_certificate()
     INSTALL_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
     shutil.copy2(Path(__file__).resolve(), SCRIPT_PATH)
     os.chmod(SCRIPT_PATH, 0o755)
@@ -131,6 +395,7 @@ def stop(uninstall=False):
     subprocess.run(["systemctl", "disable", "--now", "cybershield-agent.service"], check=False)
     clear_managed_domain_blocks()
     if uninstall:
+        remove_web_filter_certificate()
         UNIT_PATH.unlink(missing_ok=True)
         subprocess.run(["systemctl", "daemon-reload"], check=False)
         shutil.rmtree(STATE_DIR, ignore_errors=True)
@@ -317,6 +582,7 @@ def apply_domain_policy(policy):
         if domain not in normalized:
             normalized.append(domain)
     try:
+        _start_block_page_servers(normalized)
         original = HOSTS_PATH.read_text(encoding="utf-8")
         lines = original.splitlines()
         begin_positions = [index for index, line in enumerate(lines) if line.strip() == POLICY_BEGIN]
@@ -334,8 +600,8 @@ def apply_domain_policy(policy):
             lines.extend([""] if lines and lines[-1] else [])
             lines.append(POLICY_BEGIN)
             for domain in normalized:
-                lines.append(f"0.0.0.0 {domain}")
-                lines.append(f":: {domain}")
+                lines.append(f"127.0.0.1 {domain}")
+                lines.append(f"::1 {domain}")
             lines.append(POLICY_END)
         updated = "\n".join(lines).rstrip("\n") + "\n"
         if updated != original:
