@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -140,40 +140,46 @@ def _install_firefox_ca_policy():
         *Path("/usr/lib").glob("*/pkcs11/p11-kit-trust.so"),
     ]
     module_path = next((path for path in module_candidates if path.is_file()), None)
-    if not module_path:
-        raise RuntimeError("Firefox's p11-kit trust module was not found. Install the system p11-kit trust module and retry.")
     try:
         policy = json.loads(FIREFOX_POLICY_PATH.read_text(encoding="utf-8")) if FIREFOX_POLICY_PATH.exists() else {"policies": {}}
         if not isinstance(policy, dict) or not isinstance(policy.get("policies", {}), dict):
             raise ValueError("Firefox policies.json has an unexpected format.")
         policies = policy.setdefault("policies", {})
-        devices = policies.setdefault("SecurityDevices", {})
-        if not isinstance(devices, dict):
-            raise ValueError("Firefox SecurityDevices policy is not an object.")
-        additions = devices.setdefault("Add", {})
-        if not isinstance(additions, dict):
-            raise ValueError("Firefox SecurityDevices Add policy is not an object.")
-        existing_module = additions.get(FIREFOX_TRUST_MODULE_NAME)
-        if existing_module and existing_module != str(module_path):
-            raise ValueError("A different Firefox module already uses CyberShield's trust-module name.")
-        additions[FIREFOX_TRUST_MODULE_NAME] = str(module_path)
+        certificates = policies.setdefault("Certificates", {})
+        if not isinstance(certificates, dict):
+            raise ValueError("Firefox Certificates policy is not an object.")
+        installed_certs = certificates.setdefault("Install", [])
+        if not isinstance(installed_certs, list):
+            raise ValueError("Firefox Certificates Install policy is not a list.")
+        certificate_path = str(SYSTEM_CA_CERT)
+        if certificate_path not in installed_certs:
+            installed_certs.append(certificate_path)
+
+        # Also expose the distro trust store when available. The Certificates
+        # Install policy above imports CyberShield's CA directly into Firefox,
+        # which avoids relying solely on p11-kit module discovery on Kali.
+        if module_path:
+            devices = policies.setdefault("SecurityDevices", {})
+            if not isinstance(devices, dict):
+                raise ValueError("Firefox SecurityDevices policy is not an object.")
+            additions = devices.setdefault("Add", {})
+            if not isinstance(additions, dict):
+                raise ValueError("Firefox SecurityDevices Add policy is not an object.")
+            existing_module = additions.get(FIREFOX_TRUST_MODULE_NAME)
+            if existing_module and existing_module != str(module_path):
+                raise ValueError("A different Firefox module already uses CyberShield's trust-module name.")
+            additions[FIREFOX_TRUST_MODULE_NAME] = str(module_path)
         FIREFOX_POLICY_PATH.parent.mkdir(parents=True, exist_ok=True)
         secure_write(FIREFOX_POLICY_PATH, json.dumps(policy, indent=2) + "\n", 0o644)
     except (OSError, json.JSONDecodeError, ValueError) as error:
-        raise RuntimeError("Could not safely add Firefox's system trust module policy: " + str(error)) from error
+        raise RuntimeError("Could not safely add Firefox's CyberShield certificate policy: " + str(error)) from error
 
 
 def trust_web_filter_certificate():
     _ensure_web_filter_certificate()
-    try:
-        installed_policy = json.loads(FIREFOX_POLICY_PATH.read_text(encoding="utf-8"))
-        installed_devices = installed_policy.get("policies", {}).get("SecurityDevices", {}).get("Add", {})
-    except (OSError, json.JSONDecodeError, AttributeError):
-        installed_devices = {}
-    existing_module_path = installed_devices.get(FIREFOX_TRUST_MODULE_NAME) if isinstance(installed_devices, dict) else None
-    if (SYSTEM_CA_CERT.exists() and existing_module_path and Path(existing_module_path).name == "p11-kit-trust.so"
-            and Path(existing_module_path).is_file()):
-        subprocess.run(["update-ca-certificates"], capture_output=True, text=True, timeout=30)
+    if SYSTEM_CA_CERT.is_file():
+        _run_checked(["update-ca-certificates"], "Could not update the Linux system certificate store")
+        _install_firefox_ca_policy()
         return
     print("CyberShield will install a local certificate so Firefox can show branded notices for policy-blocked HTTPS sites.")
     print("The local page does not forward website traffic or upload page content. This adds CyberShield's root certificate to the system trust store and configures Firefox to read that store.")
@@ -193,6 +199,14 @@ def remove_web_filter_certificate():
         try:
             policy = json.loads(FIREFOX_POLICY_PATH.read_text(encoding="utf-8"))
             policies = policy.get("policies", {})
+            certificates = policies.get("Certificates", {}) if isinstance(policies, dict) else {}
+            installed_certs = certificates.get("Install", []) if isinstance(certificates, dict) else []
+            if isinstance(installed_certs, list):
+                certificates["Install"] = [item for item in installed_certs if item != str(SYSTEM_CA_CERT)]
+                if not certificates["Install"]:
+                    certificates.pop("Install", None)
+                if not certificates:
+                    policies.pop("Certificates", None)
             devices = policies.get("SecurityDevices", {}) if isinstance(policies, dict) else {}
             additions = devices.get("Add", {}) if isinstance(devices, dict) else {}
             if isinstance(additions, dict):
