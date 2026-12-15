@@ -2077,11 +2077,17 @@ def create_app():
                 # Balance the default feed by device, channel, and event ID.
                 # Frequent 4624 sign-ins (or 5156 allowed connections) must not
                 # crowd less frequent supported event types out of the table.
+                # Keep each event type's newest alert and Windows login result
+                # at the front so high-volume feeds still show important rows
+                # without requiring a display-filter search.
                 ranked_sql = (
                     "WITH ranked AS (SELECT " + select_fields + ", "
                     + "ROW_NUMBER() OVER (PARTITION BY events.agent_id, events.channel, events.event_id "
                     + "ORDER BY events.id DESC) AS event_type_rank " + filtered_source + ") "
-                    + f"SELECT * FROM ranked ORDER BY event_type_rank ASC, id DESC LIMIT {spl['limit']}"
+                    + f"SELECT * FROM ranked ORDER BY CASE WHEN event_type_rank = 1 AND "
+                    + "(alert_level IS NOT NULL OR (agent_platform = 'windows' AND event_id IN (4624, 4625))) "
+                    + "THEN 0 ELSE 1 END ASC, event_type_rank ASC, id DESC "
+                    + f"LIMIT {spl['limit']}"
                 )
                 return db.execute(ranked_sql, parameters).fetchall()
             return db.execute(
