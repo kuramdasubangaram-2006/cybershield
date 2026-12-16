@@ -161,6 +161,26 @@ class AnalyzerDatasetTests(unittest.TestCase):
         self.assertEqual(parsed["event_name"], "AUE_login")
         self.assertIsNone(macos_agent.parse_bsm_line("malformed,record", {}))
 
+    def test_macos_collection_captures_sshd_variants_and_uses_checkpoint(self):
+        checkpoint = "2026-12-15T10:00:00+00:00"
+        with patch.object(macos_agent.subprocess, "run", return_value=SimpleNamespace(stdout="[]")) as run:
+            self.assertEqual(macos_agent.collect(checkpoint), [])
+        command = run.call_args.args[0]
+        self.assertIn('process CONTAINS[c] "sshd"', command[command.index("--predicate") + 1])
+        self.assertIn("--start", command)
+        self.assertNotIn("--last", command)
+
+    def test_macos_retry_queue_deduplicates_and_stays_bounded(self):
+        first = {"channel": "macOS/OpenBSM Audit", "record_id": "a"}
+        duplicate = {"channel": "macos/openbsm audit", "record_id": "a"}
+        second = {"channel": "macOS/Unified Log", "record_id": "b"}
+        merged, overflow = macos_agent.merge_pending_events([first], [duplicate, second], limit=1)
+        self.assertEqual(merged, [first])
+        self.assertTrue(overflow)
+        merged, overflow = macos_agent.merge_pending_events([first], [duplicate, second], limit=2)
+        self.assertEqual(merged, [first, second])
+        self.assertFalse(overflow)
+
     def test_macos_auditpipe_reads_all_records_from_one_buffered_chunk(self):
         class FakePipe:
             stdout = SimpleNamespace(fileno=lambda: 73)
@@ -361,8 +381,9 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.assertIn("blocked.example", response.json["policy"]["allowed_domains"])
 
         page = self.client.get("/account/edr-xdr")
-        self.assertIn(b"Warning (advisory only)", page.data)
-        self.assertIn(b"agents do not detect visits", page.data)
+        self.assertIn(b"Warning \xe2\x80\x94 show a CyberShield warning page (Windows only)", page.data)
+        self.assertIn(b"Warning \xc2\xb7 Windows interstitial", page.data)
+        self.assertIn(b"Linux/macOS warning rules are rejected", page.data)
 
     def test_endpoint_investigation_shows_alert_and_attack_candidate_from_agent_event(self):
         token = "fixture-investigation-token"

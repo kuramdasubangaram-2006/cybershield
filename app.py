@@ -2429,7 +2429,7 @@ def create_app():
                 "PowerShellOperational", "Firewall", "RdpLocal", "RdpRemote",
             },
             "linux": {"systemd-journal", "auth-log", "audit-log"},
-            "macos": {"unified-log", "openbsm-audit"},
+            "macos": {"unified-log", "openbsm-audit", "local-queue-full"},
         }.get(platform, set())
         if (not isinstance(warning_channels, list) or len(warning_channels) > 8
                 or any(value not in warning_allowlist for value in warning_channels)):

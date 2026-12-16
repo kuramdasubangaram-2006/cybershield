@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 APP_DIR = Path("/Library/Application Support/CyberShield")
 SCRIPT_PATH = APP_DIR / "macos_agent.py"
 TOKEN_PATH = APP_DIR / "device-token"
@@ -36,6 +36,7 @@ POLICY_END = "# END CYBERSHIELD DOMAIN BLOCK POLICY"
 AUDITPIPE_PATH = "/dev/auditpipe"
 PRAUDIT_PATH = "/usr/sbin/praudit"
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
+MAX_PENDING_EVENTS = 10000
 
 
 def require_macos():
@@ -213,11 +214,40 @@ def make_event(record):
             "event_time": stamp.isoformat(timespec="seconds"), "source_ip": source_ip, "source_port": port}
 
 
-def collect():
-    predicate = 'process == "sshd" OR process == "sudo"'
-    result = subprocess.run(["/usr/bin/log", "show", "--style", "json", "--last", "45s", "--info", "--predicate", predicate],
+def collect(since=None):
+    # Use a persisted checkpoint so a brief service/API outage does not lose
+    # Unified Log records. Keep a small overlap; stable event IDs deduplicate it.
+    predicate = 'process CONTAINS[c] "sshd" OR process == "sudo"'
+    command = ["/usr/bin/log", "show", "--style", "json", "--info", "--predicate", predicate]
+    checkpoint = parse_timestamp(since)
+    if checkpoint:
+        start = max(checkpoint - dt.timedelta(seconds=5), dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24))
+        command.extend(("--start", start.astimezone().strftime("%Y-%m-%d %H:%M:%S")))
+    else:
+        command.extend(("--last", "45s"))
+    result = subprocess.run(command,
                             check=True, capture_output=True, text=True, timeout=20)
     return records_from_json(result.stdout)
+
+
+def merge_pending_events(pending, new_events, limit=MAX_PENDING_EVENTS):
+    """Merge retryable event envelopes while preserving order and bounding state."""
+    merged = []
+    keys = set()
+    for event in (*pending, *new_events):
+        if not isinstance(event, dict):
+            continue
+        channel = event.get("channel")
+        record_id = event.get("record_id")
+        if not isinstance(channel, str) or not isinstance(record_id, str):
+            continue
+        key = (channel.casefold(), record_id)
+        if key in keys:
+            continue
+        keys.add(key)
+        if len(merged) < limit:
+            merged.append(event)
+    return merged, len(keys) > len(merged)
 
 
 def audit_event_names():
@@ -265,14 +295,16 @@ def open_auditpipe():
         return None
 
 
-def collect_bsm(auditpipe, event_names):
+def collect_bsm(auditpipe, event_names, max_records=2000):
     if auditpipe is None or auditpipe.stdout is None or auditpipe.poll() is not None:
         return [], False
+    if max_records <= 0:
+        return [], True
     records = []
     pending = getattr(auditpipe, "_cybershield_pending", b"")
     stream_ended = False
     try:
-        while len(records) < 2000:
+        while len(records) < min(max_records, 2000):
             newline = pending.find(b"\n")
             if newline >= 0:
                 raw_line, pending = pending[:newline], pending[newline + 1:]
@@ -388,46 +420,72 @@ def run():
     if not TOKEN_PATH.is_file():
         raise SystemExit("Device token is missing. Reinstall the agent from CyberShield.")
     token = TOKEN_PATH.read_text(encoding="utf-8").strip()
-    state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {"seen": []}
+    try:
+        state = json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, json.JSONDecodeError):
+        state = {}
     CURRENT_POLICY_ACK = state.get("policy_ack") if isinstance(state.get("policy_ack"), dict) else None
-    seen = set(state.get("seen", []))
+    seen_list = state.get("seen", [])
+    seen_list = [item for item in seen_list if isinstance(item, str)] if isinstance(seen_list, list) else []
+    seen = set(seen_list)
+    pending = state.get("pending_events", [])
+    pending = pending if isinstance(pending, list) else []
     event_names = audit_event_names()
     auditpipe = open_auditpipe()
     print("CyberShield macOS agent running. Press Ctrl+C to stop the foreground process.")
     while True:
         warnings = []
+        next_checkpoint = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        unified_read_ok = False
         try:
-            records = collect()
-            bsm_records, bsm_available = collect_bsm(auditpipe, event_names)
-            records.extend(bsm_records)
+            records = collect(state.get("unified_checkpoint"))
+            unified_read_ok = True
+            events = []
+            for record in records:
+                event = record if record.get("channel") == "macOS/OpenBSM Audit" else make_event(record)
+                if event and event["record_id"] not in seen:
+                    events.append(event)
+            queued, _ = merge_pending_events(pending, events)
+            available_room = max(0, MAX_PENDING_EVENTS - len(queued))
+            bsm_records, bsm_available = collect_bsm(auditpipe, event_names, available_room)
             if not bsm_available:
                 warnings.append("openbsm-audit")
                 if auditpipe is not None:
                     auditpipe = open_auditpipe()
-            events = []
-            next_seen = set(seen)
-            for record in records:
-                event = record if record.get("channel") == "macOS/OpenBSM Audit" else make_event(record)
-                if event and event["record_id"] not in next_seen:
-                    events.append(event)
-                    next_seen.add(event["record_id"])
-            # A bounded recent-key set prevents repeated rows without growing forever.
-            next_seen = set(list(next_seen)[-4096:])
+            events.extend(bsm_records)
+            # OpenBSM is a stream, so persist collected events before sending;
+            # unlike Unified Logging, drained auditpipe records cannot be reread.
+            pending, overflow = merge_pending_events(pending, events)
+            if overflow:
+                warnings.append("local-queue-full")
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
-            events = []
-            next_seen = seen
+            pending, overflow = merge_pending_events(pending, [])
             warnings.append("unified-log")
             print("Warning: Unified Log read failed: " + str(error), file=sys.stderr)
         try:
-            for start in range(0, len(events), 2000):
-                send_batch(token, events[start:start + 2000], warnings)
-            if not events:
+            state["pending_events"] = pending
+            secure_write(STATE_PATH, json.dumps(state, separators=(",", ":")))
+            if pending:
+                for start in range(0, len(pending), 2000):
+                    send_batch(token, pending[start:start + 2000], warnings)
+            else:
                 send_batch(token, [], warnings)
-            seen = next_seen
-            secure_write(STATE_PATH, json.dumps({"seen": list(seen), "policy_ack": CURRENT_POLICY_ACK}))
-            print(f"Sent {len(events)} selected event(s); check-in successful.")
+            sent_ids = [event["record_id"] for event in pending if isinstance(event, dict) and isinstance(event.get("record_id"), str)]
+            seen_list = list(dict.fromkeys(seen_list + sent_ids))[-4096:]
+            seen = set(seen_list)
+            state["seen"] = seen_list
+            state["pending_events"] = []
+            # If the local retry queue filled, leave the checkpoint unchanged so
+            # Unified Logging can be replayed after pending events drain.
+            if not overflow and unified_read_ok:
+                state["unified_checkpoint"] = next_checkpoint
+            state["policy_ack"] = CURRENT_POLICY_ACK
+            secure_write(STATE_PATH, json.dumps(state, separators=(",", ":")))
+            print(f"Sent {len(pending)} selected event(s); check-in successful.")
         except (OSError, urllib.error.URLError, urllib.error.HTTPError, RuntimeError) as error:
-            print("CyberShield check-in failed; event deduplication state was not advanced: " + str(error), file=sys.stderr)
+            print("CyberShield check-in failed; queued events and the log checkpoint were retained for retry: " + str(error), file=sys.stderr)
         time.sleep(15)
 
 
