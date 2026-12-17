@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -372,7 +372,7 @@ class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)

@@ -1784,7 +1784,7 @@ def create_app():
         for agent in agents:
             agent["online"] = _agent_is_online(agent["last_seen_at"])
             desired_policy = _effective_domain_policy(db, agent["id"])
-            warning_minimums = {"windows": "1.8.0", "linux": "1.7.1"}
+            warning_minimums = {"windows": "1.8.0", "linux": "1.7.2"}
             if desired_policy["warning_domains"] and agent["platform"] not in warning_minimums:
                 agent["policy_delivery"] = "Warning unsupported on this platform"
             elif (desired_policy["warning_domains"] and agent["platform"] in warning_minimums
@@ -1878,7 +1878,7 @@ def create_app():
                 )
                 db.commit()
                 if action == "warning":
-                    minimum = "1.8.0" if agent["platform"] == "windows" else "1.7.1"
+                    minimum = "1.8.0" if agent["platform"] == "windows" else "1.7.2"
                     platform_label = "Windows" if agent["platform"] == "windows" else "Linux"
                     flash(
                         f"Warning policy created. Install {platform_label} agent {minimum} or later on the device; it will show a CyberShield warning page with a temporary 10-minute continue option.",

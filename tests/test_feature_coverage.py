@@ -279,6 +279,7 @@ class AnalyzerDatasetTests(unittest.TestCase):
                         patch.object(linux_agent.shutil, "which", return_value=None):
                     request = urllib.request.Request(base, headers={"Host": "warning.example"})
                     with urllib.request.urlopen(request, timeout=3) as response:
+                        self.assertIn("form-action 'self'", response.headers.get("Content-Security-Policy", ""))
                         page = response.read().decode("utf-8")
                     token = re.search(r"name='token' value='([^']+)'", page).group(1)
                     bad_origin = urllib.request.Request(
