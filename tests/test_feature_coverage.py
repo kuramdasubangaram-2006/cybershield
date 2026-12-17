@@ -186,6 +186,93 @@ class AnalyzerDatasetTests(unittest.TestCase):
         self.assertEqual(merged, [first, second])
         self.assertFalse(overflow)
 
+    def test_macos_web_filter_applies_block_and_warning_hostnames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hosts_file = Path(folder) / "hosts"
+            hosts_file.write_text("127.0.0.1 localhost\n", encoding="utf-8")
+            policy = {
+                "revision": "d" * 24,
+                "blocked_domains": ["blocked.example"],
+                "warning_domains": ["warning.example"],
+            }
+            with patch.object(macos_agent, "HOSTS_PATH", hosts_file), \
+                    patch.object(macos_agent, "WEB_FILTER_CONTINUE_PATH", Path(folder) / "continue.json"), \
+                    patch.object(macos_agent, "_start_block_page_servers") as start_server, \
+                    patch.object(macos_agent.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+                result = macos_agent.apply_domain_policy(policy)
+            self.assertEqual(result["status"], "applied", result)
+            hosts = hosts_file.read_text(encoding="utf-8")
+            self.assertIn("127.0.0.1 blocked.example", hosts)
+            self.assertIn("127.0.0.1 warning.example", hosts)
+            self.assertIn("::1 blocked.example", hosts)
+            self.assertIn("::1 warning.example", hosts)
+            start_server.assert_called_once_with(["blocked.example"], ["warning.example"], "d" * 24)
+
+    def test_macos_policy_revision_invalidates_warning_continue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            allow_file = Path(folder) / "continue.json"
+            hosts_file = Path(folder) / "hosts"
+            hosts_file.write_text(
+                "127.0.0.1 localhost\n" + macos_agent.POLICY_BEGIN + "\n"
+                "127.0.0.1 warning.example\n::1 warning.example\n" + macos_agent.POLICY_END + "\n",
+                encoding="utf-8",
+            )
+            with patch.object(macos_agent, "WEB_FILTER_CONTINUE_PATH", allow_file), \
+                    patch.object(macos_agent, "HOSTS_PATH", hosts_file), \
+                    patch.object(macos_agent, "_start_block_page_servers"), \
+                    patch.object(macos_agent.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+                macos_agent._grant_temporary_allow("warning.example", "a" * 24)
+                result = macos_agent.apply_domain_policy({
+                    "revision": "b" * 24,
+                    "blocked_domains": ["warning.example"],
+                })
+            self.assertEqual(result["status"], "applied")
+            self.assertIn("127.0.0.1 warning.example", hosts_file.read_text(encoding="utf-8"))
+
+    def test_macos_warning_and_block_pages_are_served_locally(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), macos_agent._BlockPageHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}/"
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                hosts_file = Path(folder) / "hosts"
+                hosts_file.write_text(
+                    "127.0.0.1 localhost\n" + macos_agent.POLICY_BEGIN + "\n"
+                    "127.0.0.1 warning.example\n::1 warning.example\n" + macos_agent.POLICY_END + "\n",
+                    encoding="utf-8",
+                )
+                with patch.object(macos_agent, "WEB_FILTER_CONTINUE_PATH", Path(folder) / "continue.json"), \
+                        patch.object(macos_agent, "HOSTS_PATH", hosts_file), \
+                        patch.object(macos_agent, "BLOCK_PAGE_DOMAINS", {"blocked.example"}), \
+                        patch.object(macos_agent, "BLOCK_PAGE_WARNING_DOMAINS", {"warning.example"}), \
+                        patch.object(macos_agent, "BLOCK_PAGE_POLICY_REVISION", "c" * 24), \
+                        patch.object(macos_agent.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+                    request = urllib.request.Request(base, headers={"Host": "warning.example"})
+                    with urllib.request.urlopen(request, timeout=3) as response:
+                        warning = response.read().decode("utf-8")
+                        self.assertIn("form-action 'self'", response.headers.get("Content-Security-Policy", ""))
+                    token = re.search(r"name='token' value='([^']+)'", warning).group(1)
+                    accepted = urllib.request.Request(
+                        base + "__cybershield_continue",
+                        data=urllib.parse.urlencode({"token": token}).encode(),
+                        headers={"Host": "warning.example", "Origin": "http://warning.example"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(accepted, timeout=3) as response:
+                        self.assertIn(b"allowed for 10 minutes", response.read())
+                    self.assertNotIn("127.0.0.1 warning.example", hosts_file.read_text(encoding="utf-8"))
+                    blocked_request = urllib.request.Request(base, headers={"Host": "blocked.example"})
+                    with self.assertRaises(urllib.error.HTTPError) as blocked:
+                        urllib.request.urlopen(blocked_request, timeout=3)
+                    self.assertEqual(blocked.exception.code, 403)
+                    self.assertIn(b"Website blocked by CyberShield", blocked.exception.read())
+                    blocked.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
     def test_linux_warning_page_and_temporary_continue(self):
         page = linux_agent._make_warning_page("warning.example", "one-time-token")
         self.assertIn("Website warning from CyberShield", page)
@@ -507,17 +594,22 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.assertIn("blocked.example", response.json["policy"]["allowed_domains"])
 
         page = self.client.get("/account/edr-xdr")
-        self.assertIn(b"Warning \xe2\x80\x94 show a CyberShield warning page (Windows and Linux)", page.data)
-        self.assertIn(b"Windows/Linux interstitial", page.data)
-        self.assertIn(b"macOS warning rules are unsupported", page.data)
+        self.assertIn(b"Warning \xe2\x80\x94 show a CyberShield warning page (Windows, Linux, and macOS)", page.data)
+        self.assertIn(b"branded interstitial", page.data)
+        self.assertIn(b"macOS agent v1.6.0", page.data)
 
-    def test_warning_policy_is_created_and_delivered_to_linux_only(self):
+    def test_warning_policy_is_created_and_delivered_to_linux_and_macos(self):
         token = "fixture-linux-warning-token"
         with self.app.app_context():
             db = app_module.get_db()
             linux_id = db.execute(
                 "INSERT INTO endpoint_agents (user_id, name, platform, token_hash, agent_version) VALUES (?, ?, ?, ?, ?) RETURNING id",
                 (self.user_id, "Warning Kali", "linux", hashlib.sha256(token.encode()).hexdigest(), "1.7.0"),
+            ).fetchone()["id"]
+            macos_token = "fixture-macos-warning-token"
+            macos_id = db.execute(
+                "INSERT INTO endpoint_agents (user_id, name, platform, token_hash, agent_version) VALUES (?, ?, ?, ?, ?) RETURNING id",
+                (self.user_id, "Warning Mac", "macos", hashlib.sha256(macos_token.encode()).hexdigest(), "1.6.0"),
             ).fetchone()["id"]
             db.commit()
         csrf = self.csrf("/account/edr-xdr")
@@ -529,6 +621,23 @@ class FlaskWorkflowTests(unittest.TestCase):
         response = self.client.post("/api/agent/events", headers={"Authorization": f"Bearer {token}"}, json={"events": []})
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         self.assertEqual(response.json["policy"]["warning_domains"], ["warning.example"])
+        mac_response = self.client.post("/account/edr-xdr/policies", data={
+            "csrf_token": csrf, "name": "Warn Mac", "agent_id": str(macos_id),
+            "action": "warning", "domains": "mac-warning.example",
+        })
+        self.assertEqual(mac_response.status_code, 302)
+        mac_checkin = self.client.post("/api/agent/events", headers={"Authorization": f"Bearer {macos_token}"}, json={"events": []})
+        self.assertEqual(mac_checkin.status_code, 200, mac_checkin.get_data(as_text=True))
+        self.assertEqual(mac_checkin.json["policy"]["warning_domains"], ["mac-warning.example"])
+        applied_ack = {"revision": mac_checkin.json["policy"]["revision"], "status": "applied", "error": ""}
+        mac_checkin = self.client.post(
+            "/api/agent/events",
+            headers={"Authorization": f"Bearer {macos_token}"},
+            json={"agent_version": "1.6.0", "events": [], "policy_ack": applied_ack},
+        )
+        self.assertEqual(mac_checkin.status_code, 200, mac_checkin.get_data(as_text=True))
+        page = self.client.get("/account/edr-xdr")
+        self.assertIn(b"Applied \xc2\xb7 warning interstitial", page.data)
 
     def test_endpoint_investigation_shows_alert_and_attack_candidate_from_agent_event(self):
         token = "fixture-investigation-token"

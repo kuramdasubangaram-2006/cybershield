@@ -1784,12 +1784,12 @@ def create_app():
         for agent in agents:
             agent["online"] = _agent_is_online(agent["last_seen_at"])
             desired_policy = _effective_domain_policy(db, agent["id"])
-            warning_minimums = {"windows": "1.8.0", "linux": "1.7.2"}
+            warning_minimums = {"windows": "1.8.0", "linux": "1.7.2", "macos": "1.6.0"}
             if desired_policy["warning_domains"] and agent["platform"] not in warning_minimums:
                 agent["policy_delivery"] = "Warning unsupported on this platform"
             elif (desired_policy["warning_domains"] and agent["platform"] in warning_minimums
                     and not _agent_version_at_least(agent["agent_version"], warning_minimums[agent["platform"]])):
-                label = "Windows" if agent["platform"] == "windows" else "Linux"
+                label = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(agent["platform"], "device")
                 agent["policy_delivery"] = f"Upgrade required · install {label} agent {warning_minimums[agent['platform']]} or later"
             elif agent["policy_status"] == "applied" and agent["policy_revision"] == desired_policy["revision"]:
                 agent["policy_delivery"] = "Applied · warning interstitial" if desired_policy["warning_domains"] else "Applied"
@@ -1861,9 +1861,6 @@ def create_app():
                 ).fetchone()
                 if agent is None:
                     abort(404)
-                if action == "warning" and agent["platform"] == "macos":
-                    flash("Warning interstitials are supported by Windows and Linux agents. macOS warning policies are not created.", "error")
-                    return redirect(url_for("edr_xdr_dashboard"))
                 policy_count = db.execute(
                     "SELECT COUNT(*) AS count FROM endpoint_domain_policies WHERE agent_id = ? AND active = TRUE",
                     (agent_id,),
@@ -1878,8 +1875,8 @@ def create_app():
                 )
                 db.commit()
                 if action == "warning":
-                    minimum = "1.8.0" if agent["platform"] == "windows" else "1.7.2"
-                    platform_label = "Windows" if agent["platform"] == "windows" else "Linux"
+                    minimum = {"windows": "1.8.0", "linux": "1.7.2", "macos": "1.6.0"}[agent["platform"]]
+                    platform_label = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}[agent["platform"]]
                     flash(
                         f"Warning policy created. Install {platform_label} agent {minimum} or later on the device; it will show a CyberShield warning page with a temporary 10-minute continue option.",
                         "success",

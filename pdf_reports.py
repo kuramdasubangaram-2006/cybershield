@@ -674,21 +674,33 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
             paragraph("No configured suspicious-event rule triggered in the included records. This does not prove the device is free of threats.", small_style),
         ])
 
-    technique_counts = Counter(
-        (mapping.get("id", ""), mapping.get("name", ""), mapping.get("tactic", ""))
-        for event in events for mapping in event.get("mitre_attack", [])
-        if mapping.get("id") and mapping.get("name")
-    )
-    if technique_counts:
-        story.append(Paragraph("Potential MITRE ATT&amp;CK mappings", heading_style))
-        mapping_rows = [[paragraph("Technique", small_style), paragraph("Tactic", small_style), paragraph("Events", small_style)]]
-        for (technique_id, technique_name, tactic), count in technique_counts.most_common():
+    technique_details = {}
+    for event in events:
+        for mapping in event.get("mitre_attack", []):
+            technique_id = mapping.get("id")
+            if not technique_id or not mapping.get("name"):
+                continue
+            detail = technique_details.setdefault(technique_id, {
+                "name": mapping.get("name", ""), "tactic": mapping.get("tactic", ""),
+                "url": mapping.get("url", ""), "evidence": mapping.get("evidence", ""), "count": 0,
+            })
+            detail["count"] += 1
+            if not detail["evidence"] and mapping.get("evidence"):
+                detail["evidence"] = mapping["evidence"]
+    story.append(Paragraph("MITRE ATT&amp;CK candidates", heading_style))
+    if technique_details:
+        mapping_rows = [[paragraph("Technique", small_style), paragraph("Tactic", small_style), paragraph("Events", small_style), paragraph("Evidence", small_style)]]
+        for technique_id, detail in sorted(technique_details.items(), key=lambda item: (-item[1]["count"], item[0])):
+            label = f"{technique_id} · {detail['name']}"
+            if detail["url"].startswith("https://attack.mitre.org/techniques/"):
+                technique_cell = Paragraph(f'<link href="{escape(detail["url"], quote=True)}" color="#087d91"><b>{escape(_pdf_text(label))}</b></link>', table_style)
+            else:
+                technique_cell = paragraph(label, table_style)
             mapping_rows.append([
-                paragraph(f"{technique_id} · {technique_name}", table_style),
-                paragraph(tactic, table_style),
-                paragraph(str(count), table_style),
+                technique_cell, paragraph(detail["tactic"], table_style), paragraph(str(detail["count"]), table_style),
+                paragraph(detail["evidence"] or "Event-based candidate; verify in context.", table_style),
             ])
-        mapping_table = Table(mapping_rows, colWidths=[76 * mm, page_width - (2 * page_margin) - 92 * mm, 16 * mm], repeatRows=1, hAlign="LEFT")
+        mapping_table = Table(mapping_rows, colWidths=[62 * mm, 49 * mm, 15 * mm, page_width - (2 * page_margin) - 126 * mm], repeatRows=1, hAlign="LEFT")
         mapping_table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8f0f4")),
             ("BOX", (0, 0), (-1, -1), 0.45, colors.HexColor("#cbd9df")),
@@ -697,33 +709,50 @@ def build_agent_events_pdf(events, generated_at, period_label, total_count, admi
             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
             ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
         ]))
-        story.extend([mapping_table, paragraph("Mappings are candidate classifications based on the collected event and configured correlation rules. They do not confirm adversary behavior.", small_style)])
+        story.extend([mapping_table, paragraph("Candidate mappings are based on reported events and configured correlation rules; they do not confirm adversary behavior. Validate the source event before acting.", small_style)])
+    else:
+        story.append(paragraph("No current ATT&CK candidate rule matched these events. This does not mean the device is threat-free.", small_style))
 
-    story.append(Paragraph("Event log", heading_style))
-    headers = ["Time (IST)", "Device", "Platform", "Event ID", "Event", "Alert level", "Source IP:port", "Destination IP:port", "Protocol / direction", "Record ID"]
-    if admin_view:
-        headers.insert(2, "Account")
-    event_rows = [[paragraph(header, small_style) for header in headers]]
+    story.append(Paragraph("Activity summary by event", heading_style))
+    grouped = {}
     for event in events:
-        source = f"{event.get('source_ip') or 'Not present'}{':' + str(event['source_port']) if event.get('source_port') is not None else ''}"
-        destination = f"{event.get('destination_ip') or 'Not present'}{':' + str(event['destination_port']) if event.get('destination_port') is not None else ''}"
-        network = " / ".join(value for value in (event.get("network_protocol"), event.get("network_direction")) if value) or "Not present"
+        key = (
+            str(event.get("agent_name", "Not provided")), str(event.get("platform", "Unknown")),
+            str(event.get("event_id", "Not provided")), str(event.get("event_name", "Endpoint event")),
+            str(event.get("alert_level") or "Info"), str(event.get("account_email", "")) if admin_view else "",
+        )
+        item = grouped.setdefault(key, {"count": 0, "latest": "", "sources": set(), "destinations": set(), "network": set(), "techniques": set()})
+        item["count"] += 1
+        event_time = str(event.get("event_time_ist", "Not provided"))
+        if event_time > item["latest"]:
+            item["latest"] = event_time
+        if event.get("source_ip"):
+            item["sources"].add(str(event["source_ip"]) + (":" + str(event["source_port"]) if event.get("source_port") is not None else ""))
+        if event.get("destination_ip"):
+            item["destinations"].add(str(event["destination_ip"]) + (":" + str(event["destination_port"]) if event.get("destination_port") is not None else ""))
+        connection = " / ".join(str(value) for value in (event.get("network_protocol"), event.get("network_direction")) if value)
+        if connection:
+            item["network"].add(connection)
+        item["techniques"].update(mapping.get("id", "") for mapping in event.get("mitre_attack", []) if mapping.get("id"))
+    event_rows = [[paragraph(header, small_style) for header in ("Device", "Platform", "Event ID / name", "Severity", "Count", "Latest (IST)", "Network endpoints / protocol", "ATT&CK")]]
+    for key, item in sorted(grouped.items(), key=lambda pair: (-pair[1]["count"], pair[0][0], pair[0][2])):
+        device, platform, event_id, event_name, severity, account_email = key
+        if admin_view and account_email:
+            device = f"{device} · {account_email}"
+        endpoints = []
+        if item["sources"]:
+            endpoints.append("Src: " + ", ".join(sorted(item["sources"])[:3]))
+        if item["destinations"]:
+            endpoints.append("Dst: " + ", ".join(sorted(item["destinations"])[:3]))
+        network_summary = " · ".join(endpoints + sorted(item["network"])) or "Not present in source event"
         row = [
-            paragraph(event.get("event_time_ist", "Not provided"), table_style),
-            paragraph(event.get("agent_name", "Not provided"), table_style),
-            paragraph(event.get("platform", "Unknown"), table_style),
-            paragraph(str(event.get("event_id", "Not provided")), table_style),
-            paragraph(event.get("event_name", "Endpoint event"), table_style),
-            paragraph(event.get("alert_level") or "None", table_style),
-            paragraph(source, table_style), paragraph(destination, table_style),
-            paragraph(network, table_style), paragraph(event.get("record_id", "Not provided"), table_style),
+            paragraph(device, table_style), paragraph(platform, table_style),
+            paragraph(f"{event_id} · {event_name}", table_style), paragraph(severity, table_style),
+            paragraph(str(item["count"]), table_style), paragraph(item["latest"], table_style),
+            paragraph(network_summary, table_style), paragraph(", ".join(sorted(item["techniques"])) or "—", table_style),
         ]
-        if admin_view:
-            row.insert(2, paragraph(event.get("account_email", "Not shown"), table_style))
         event_rows.append(row)
-    widths = [23 * mm, 21 * mm, 15 * mm, 10 * mm, 32 * mm, 14 * mm, 30 * mm, 30 * mm, 28 * mm, 16 * mm]
-    if admin_view:
-        widths.insert(2, 28 * mm)
+    widths = [34 * mm, 17 * mm, 59 * mm, 18 * mm, 14 * mm, 28 * mm, 70 * mm, page_width - (2 * page_margin) - 240 * mm]
     event_table = Table(event_rows, colWidths=widths, repeatRows=1, hAlign="LEFT")
     event_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8f0f4")),
