@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -22,10 +23,11 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -36,6 +38,7 @@ WEB_FILTER_CA_KEY = WEB_FILTER_DIR / "root-ca.key"
 WEB_FILTER_CA_CERT = WEB_FILTER_DIR / "root-ca.crt"
 WEB_FILTER_LEAF_KEY = WEB_FILTER_DIR / "block-page.key"
 WEB_FILTER_LEAF_CERT = WEB_FILTER_DIR / "block-page.crt"
+WEB_FILTER_CONTINUE_PATH = WEB_FILTER_DIR / "continue.json"
 FIREFOX_POLICY_PATH = Path("/etc/firefox/policies/policies.json")
 SYSTEM_CA_CERT = Path("/usr/local/share/ca-certificates/cybershield-web-filter.crt")
 FIREFOX_TRUST_MODULE_NAME = "CyberShield System Trust"
@@ -45,10 +48,15 @@ POLICY_BEGIN = "# BEGIN CYBERSHIELD DOMAIN BLOCK POLICY"
 POLICY_END = "# END CYBERSHIELD DOMAIN BLOCK POLICY"
 BLOCK_PAGE_SERVERS = []
 BLOCK_PAGE_DOMAINS = set()
+BLOCK_PAGE_WARNING_DOMAINS = set()
 BLOCK_PAGE_CERT_DOMAINS = set()
 BLOCK_PAGE_LOADED_CERT_DOMAINS = set()
 BLOCK_PAGE_CERT_CHECK_AT = 0.0
 BLOCK_PAGE_LOCK = threading.RLock()
+CONTINUE_TOKENS = {}
+CONTINUE_TOKEN_LOCK = threading.Lock()
+CONTINUE_SECONDS = 10 * 60
+CONTINUE_TOKEN_SECONDS = 5 * 60
 IP_PATTERN = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?!\d)|(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
 AUDIT_LOG_PATH = Path("/var/log/audit/audit.log")
 AUDIT_TYPE_IDS = {
@@ -239,6 +247,66 @@ def _make_block_page(domain):
             "</strong> was blocked by a policy set for this device.</p><p>If you think this block is incorrect, contact the person who manages this CyberShield policy.</p></main></html>")
 
 
+def _make_warning_page(domain, token):
+    safe_domain = html.escape(domain, quote=True)
+    safe_token = html.escape(token, quote=True)
+    return ("<!doctype html><html lang='en'><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Website warning from CyberShield</title>"
+            "<style>body{margin:0;background:#071426;color:#f1f6ff;font:16px system-ui,sans-serif;display:grid;min-height:100vh;place-items:center}"
+            "main{box-sizing:border-box;width:min(760px,92vw);padding:40px;border:1px solid #8a6723;border-radius:20px;background:#10253d}"
+            ".tag{display:inline-block;border:1px solid #d6a644;color:#ffd479;border-radius:24px;padding:10px 16px}"
+            "h1{color:#ffd479}p{line-height:1.6}button{border:0;border-radius:8px;padding:12px 18px;background:#f0b84b;color:#18202d;font-weight:700;cursor:pointer}a{color:#5bd6ff}</style>"
+            "<main><span class='tag'>CYBERSHIELD WEB FILTER</span><h1>Website warning from CyberShield</h1>"
+            "<p><strong>" + safe_domain + "</strong> matches a warning policy for this device. Review the address before continuing.</p>"
+            "<form method='post' action='/__cybershield_continue'><input type='hidden' name='token' value='" + safe_token + "'>"
+            "<button type='submit'>Continue to this site for 10 minutes</button></form>"
+            "<p>CyberShield records the policy acknowledgement. It does not inspect page content.</p></main></html>")
+
+
+def _active_continue_domains(now=None):
+    now = time.time() if now is None else now
+    try:
+        saved = json.loads(WEB_FILTER_CONTINUE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    if not isinstance(saved, dict):
+        return set()
+    active = {domain.lower() for domain, expiry in saved.items()
+              if isinstance(domain, str) and isinstance(expiry, (int, float)) and expiry > now}
+    cleaned = {domain.lower(): expiry for domain, expiry in saved.items()
+               if isinstance(domain, str) and isinstance(expiry, (int, float)) and expiry > now}
+    if len(cleaned) != len(saved):
+        try:
+            if cleaned:
+                secure_write(WEB_FILTER_CONTINUE_PATH, json.dumps(cleaned, separators=(",", ":")))
+            else:
+                WEB_FILTER_CONTINUE_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return active
+
+
+def _grant_temporary_allow(domain):
+    try:
+        saved = json.loads(WEB_FILTER_CONTINUE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    now = time.time()
+    saved = {host: expiry for host, expiry in saved.items()
+             if isinstance(host, str) and isinstance(expiry, (int, float)) and expiry > now}
+    saved[domain] = now + CONTINUE_SECONDS
+    _remove_managed_hostname(domain)
+    secure_write(WEB_FILTER_CONTINUE_PATH, json.dumps(saved, separators=(",", ":")))
+    with BLOCK_PAGE_LOCK:
+        BLOCK_PAGE_DOMAINS.discard(domain)
+        BLOCK_PAGE_WARNING_DOMAINS.discard(domain)
+    if shutil.which("resolvectl"):
+        subprocess.run(["resolvectl", "flush-caches"], timeout=5, capture_output=True)
+
+
 def _generate_block_page_certificate(domains):
     openssl = shutil.which("openssl")
     if not openssl:
@@ -271,15 +339,24 @@ class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler)
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
-        host = (self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower().rstrip("."))
+        host = (urllib.parse.urlsplit("//" + self.headers.get("Host", "")).hostname or "").lower().rstrip(".")
         with BLOCK_PAGE_LOCK:
-            allowed = host in BLOCK_PAGE_DOMAINS
-        if not allowed:
+            blocked = host in BLOCK_PAGE_DOMAINS
+            warning = host in BLOCK_PAGE_WARNING_DOMAINS
+        if warning:
+            token = secrets.token_urlsafe(32)
+            with CONTINUE_TOKEN_LOCK:
+                if len(CONTINUE_TOKENS) > 4096:
+                    CONTINUE_TOKENS.clear()
+                CONTINUE_TOKENS[token] = (host, time.time() + CONTINUE_TOKEN_SECONDS)
+            body = _make_warning_page(host, token).encode("utf-8")
+            self.send_response(200)
+        elif not blocked:
             body = b"CyberShield local web filter."
             self.send_response(404)
         else:
             body = _make_block_page(host).encode("utf-8")
-            self.send_response(200)
+            self.send_response(403)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -289,19 +366,63 @@ class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler)
         self.end_headers()
         self.wfile.write(body)
 
-    do_POST = do_GET
+    def do_POST(self):
+        host = (urllib.parse.urlsplit("//" + self.headers.get("Host", "")).hostname or "").lower().rstrip(".")
+        if urllib.parse.urlsplit(self.path).path != "/__cybershield_continue":
+            self.send_error(404)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        origin = urllib.parse.urlsplit(self.headers.get("Origin", ""))
+        if size < 1 or size > 4096 or origin.hostname != host or origin.scheme not in {"http", "https"}:
+            self.send_error(403)
+            return
+        try:
+            form = urllib.parse.parse_qs(self.rfile.read(size).decode("utf-8", "strict"), max_num_fields=4)
+        except (UnicodeDecodeError, ValueError):
+            self.send_error(400)
+            return
+        token = form.get("token", [""])[0]
+        with CONTINUE_TOKEN_LOCK:
+            token_data = CONTINUE_TOKENS.pop(token, None)
+        with BLOCK_PAGE_LOCK:
+            is_warning = host in BLOCK_PAGE_WARNING_DOMAINS
+        if not token_data or token_data[0] != host or token_data[1] < time.time() or not is_warning:
+            self.send_error(403)
+            return
+        try:
+            _grant_temporary_allow(host)
+            body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<title>CyberShield warning acknowledged</title><main><h1>CyberShield warning acknowledged</h1><p>" + html.escape(host)
+                    + " is allowed for 10 minutes.</p><p><a href='https://" + html.escape(host, quote=True) + "/' rel='noreferrer'>Open "
+                    + html.escape(host) + "</a></p></main></html>").encode("utf-8")
+            self.send_response(200)
+        except (OSError, ValueError) as error:
+            body = ("CyberShield could not save this temporary allow: " + html.escape(str(error))).encode("utf-8")
+            self.send_response(500)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, _format, *_args):
         return
 
 
-def _start_block_page_servers(domains):
-    global BLOCK_PAGE_SERVERS, BLOCK_PAGE_DOMAINS, BLOCK_PAGE_CERT_DOMAINS, BLOCK_PAGE_LOADED_CERT_DOMAINS, BLOCK_PAGE_CERT_CHECK_AT
-    if not domains:
+def _start_block_page_servers(domains, warning_domains=()):
+    global BLOCK_PAGE_SERVERS, BLOCK_PAGE_DOMAINS, BLOCK_PAGE_WARNING_DOMAINS, BLOCK_PAGE_CERT_DOMAINS, BLOCK_PAGE_LOADED_CERT_DOMAINS, BLOCK_PAGE_CERT_CHECK_AT
+    served_domains = sorted(set(domains) | set(warning_domains))
+    if not served_domains:
         with BLOCK_PAGE_LOCK:
             BLOCK_PAGE_DOMAINS = set()
+            BLOCK_PAGE_WARNING_DOMAINS = set()
         return
-    cert_changed = (set(domains) != BLOCK_PAGE_CERT_DOMAINS
+    cert_changed = (set(served_domains) != BLOCK_PAGE_CERT_DOMAINS
                     or not WEB_FILTER_LEAF_CERT.is_file()
                     or not WEB_FILTER_LEAF_KEY.is_file())
     now = time.monotonic()
@@ -314,8 +435,8 @@ def _start_block_page_servers(domains):
         cert_changed = check.returncode != 0
         BLOCK_PAGE_CERT_CHECK_AT = now + 6 * 60 * 60
     if cert_changed:
-        _generate_block_page_certificate(domains)
-        BLOCK_PAGE_CERT_DOMAINS = set(domains)
+        _generate_block_page_certificate(served_domains)
+        BLOCK_PAGE_CERT_DOMAINS = set(served_domains)
         BLOCK_PAGE_CERT_CHECK_AT = now + 6 * 60 * 60
     if not BLOCK_PAGE_SERVERS:
         class LocalThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -341,7 +462,7 @@ def _start_block_page_servers(domains):
                     server.server_close()
             raise RuntimeError("Could not start CyberShield's local web-filter page on ports 80/443; another service may be using them: " + str(error)) from error
         BLOCK_PAGE_SERVERS = servers
-        BLOCK_PAGE_LOADED_CERT_DOMAINS = set(domains)
+        BLOCK_PAGE_LOADED_CERT_DOMAINS = set(served_domains)
         for server in BLOCK_PAGE_SERVERS:
             threading.Thread(target=server.serve_forever, name="cybershield-block-page", daemon=True).start()
     else:
@@ -350,8 +471,10 @@ def _start_block_page_servers(domains):
                 if getattr(server, "server_port", None) == 443:
                     server.socket.context.load_cert_chain(str(WEB_FILTER_LEAF_CERT), str(WEB_FILTER_LEAF_KEY))
             BLOCK_PAGE_LOADED_CERT_DOMAINS = set(BLOCK_PAGE_CERT_DOMAINS)
+    temporary_allow = _active_continue_domains()
     with BLOCK_PAGE_LOCK:
-        BLOCK_PAGE_DOMAINS = set(domains)
+        BLOCK_PAGE_WARNING_DOMAINS = set(warning_domains) - temporary_allow
+        BLOCK_PAGE_DOMAINS = set(domains) - temporary_allow
 
 
 def install():
@@ -580,80 +703,54 @@ def apply_domain_policy(policy):
         return None
     revision = policy.get("revision")
     domains = policy.get("blocked_domains")
+    warning_domains = policy.get("warning_domains", [])
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{24}", revision):
         return {"revision": str(revision or "")[:24], "status": "error", "error": "Invalid policy revision."}
     if not isinstance(domains, list) or len(domains) > 500:
         return {"revision": revision, "status": "error", "error": "Invalid or oversized domain policy."}
+    if not isinstance(warning_domains, list) or len(warning_domains) > 500:
+        return {"revision": revision, "status": "error", "error": "Invalid or oversized warning policy."}
     normalized = []
+    normalized_warnings = []
     label_pattern = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-    for value in domains:
-        if not isinstance(value, str) or len(value) > 253:
-            return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
-        domain = value.lower().rstrip(".")
-        labels = domain.split(".")
-        if len(labels) < 2 or len(labels[-1]) < 2 or any(not label_pattern.fullmatch(label) for label in labels):
-            return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
-        if domain not in normalized:
-            normalized.append(domain)
+    for source, destination in ((domains, normalized), (warning_domains, normalized_warnings)):
+        for value in source:
+            if not isinstance(value, str) or len(value) > 253:
+                return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
+            domain = value.lower().rstrip(".")
+            labels = domain.split(".")
+            if len(labels) < 2 or len(labels[-1]) < 2 or any(not label_pattern.fullmatch(label) for label in labels):
+                return {"revision": revision, "status": "error", "error": "Invalid hostname in policy."}
+            if domain not in destination:
+                destination.append(domain)
+    if set(normalized) & set(normalized_warnings):
+        return {"revision": revision, "status": "error", "error": "A hostname cannot be both blocked and warned."}
     try:
-        _start_block_page_servers(normalized)
+        _start_block_page_servers(normalized, normalized_warnings)
+        temporary_allow = _active_continue_domains()
+        managed_domains = sorted((set(normalized) | set(normalized_warnings)) - temporary_allow)
         original = HOSTS_PATH.read_text(encoding="utf-8")
         lines = original.splitlines()
         begin_positions = [index for index, line in enumerate(lines) if line.strip() == POLICY_BEGIN]
         end_positions = [index for index, line in enumerate(lines) if line.strip() == POLICY_END]
         if len(begin_positions) != len(end_positions) or len(begin_positions) > 1:
             raise RuntimeError("Managed hosts-file markers are inconsistent; file left unchanged.")
-        if not begin_positions and not normalized:
+        if not begin_positions and not managed_domains:
             return {"revision": revision, "status": "applied", "error": ""}
         if begin_positions:
             start, end = begin_positions[0], end_positions[0]
             if end < start:
                 raise RuntimeError("Managed hosts-file markers are inconsistent; file left unchanged.")
             lines = lines[:start] + lines[end + 1:]
-        if normalized:
+        if managed_domains:
             lines.extend([""] if lines and lines[-1] else [])
             lines.append(POLICY_BEGIN)
-            for domain in normalized:
+            for domain in managed_domains:
                 lines.append(f"127.0.0.1 {domain}")
                 lines.append(f"::1 {domain}")
             lines.append(POLICY_END)
         updated = "\n".join(lines).rstrip("\n") + "\n"
-        if updated != original:
-            file_stat = HOSTS_PATH.stat()
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=str(HOSTS_PATH.parent), delete=False) as handle:
-                    temporary = Path(handle.name)
-                    handle.write(updated)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.chmod(temporary, stat.S_IMODE(file_stat.st_mode))
-                try:
-                    os.chown(temporary, file_stat.st_uid, file_stat.st_gid)
-                except OSError:
-                    pass
-                os.replace(temporary, HOSTS_PATH)
-            except OSError as error:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
-                if error.errno != errno.EROFS:
-                    raise
-                # systemd ProtectSystem=strict permits writes to the explicitly
-                # allow-listed hosts file, but not creating a sibling in /etc.
-                # Fall back to updating that existing file in place.
-                try:
-                    with HOSTS_PATH.open("r+b") as handle:
-                        handle.write(updated.encode("utf-8"))
-                        handle.truncate()
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                except OSError:
-                    # Restore the original content if the direct write fails.
-                    with HOSTS_PATH.open("wb") as handle:
-                        handle.write(original.encode("utf-8"))
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                    raise
+        _write_hosts(original, updated)
         if shutil.which("resolvectl"):
             subprocess.run(["resolvectl", "flush-caches"], timeout=5, capture_output=True)
         return {"revision": revision, "status": "applied", "error": ""}
@@ -666,6 +763,61 @@ def clear_managed_domain_blocks():
     result = apply_domain_policy({"revision": "0" * 24, "blocked_domains": []})
     if result and result["status"] == "error":
         print("Warning: could not clear managed domain blocks: " + result["error"], file=sys.stderr)
+
+
+def _write_hosts(original, updated):
+    if updated == original:
+        return
+    file_stat = HOSTS_PATH.stat()
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=str(HOSTS_PATH.parent), delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(updated)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, stat.S_IMODE(file_stat.st_mode))
+        try:
+            os.chown(temporary, file_stat.st_uid, file_stat.st_gid)
+        except (OSError, AttributeError):
+            pass
+        os.replace(temporary, HOSTS_PATH)
+    except OSError as error:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        if error.errno != errno.EROFS:
+            raise
+        # systemd ProtectSystem=strict can permit writes to /etc/hosts but not
+        # creating a sibling temp file in /etc.
+        try:
+            with HOSTS_PATH.open("r+b") as handle:
+                handle.write(updated.encode("utf-8"))
+                handle.truncate()
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError:
+            with HOSTS_PATH.open("wb") as handle:
+                handle.write(original.encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            raise
+
+
+def _remove_managed_hostname(domain):
+    original = HOSTS_PATH.read_text(encoding="utf-8")
+    lines = original.splitlines()
+    starts = [index for index, line in enumerate(lines) if line.strip() == POLICY_BEGIN]
+    ends = [index for index, line in enumerate(lines) if line.strip() == POLICY_END]
+    if not starts or len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        raise RuntimeError("CyberShield hosts-file markers are missing or inconsistent.")
+    start, end = starts[0], ends[0]
+    host_pattern = re.compile(r"^(?:127\.0\.0\.1|::1)\s+" + re.escape(domain) + r"\s*(?:#.*)?$", re.I)
+    kept = [line for line in lines[start + 1:end] if not host_pattern.fullmatch(line.strip())]
+    lines = lines[:start + 1] + kept + lines[end:]
+    updated = "\n".join(lines).rstrip("\n") + "\n"
+    _write_hosts(original, updated)
+    if shutil.which("resolvectl"):
+        subprocess.run(["resolvectl", "flush-caches"], timeout=5, capture_output=True)
 
 
 def run():
