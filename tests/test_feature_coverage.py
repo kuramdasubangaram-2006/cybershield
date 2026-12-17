@@ -204,8 +204,9 @@ class AnalyzerDatasetTests(unittest.TestCase):
                     patch.object(linux_agent, "BLOCK_PAGE_DOMAINS", {"warning.example"}), \
                     patch.object(linux_agent, "BLOCK_PAGE_WARNING_DOMAINS", {"warning.example"}), \
                     patch.object(linux_agent.shutil, "which", return_value=None):
-                linux_agent._grant_temporary_allow("warning.example")
-                self.assertIn("warning.example", linux_agent._active_continue_domains())
+                linux_agent._grant_temporary_allow("warning.example", "a" * 24)
+                self.assertIn("warning.example", linux_agent._active_continue_domains(revision="a" * 24))
+                self.assertNotIn("warning.example", linux_agent._active_continue_domains(revision="b" * 24))
                 self.assertNotIn("warning.example", linux_agent.BLOCK_PAGE_DOMAINS)
                 self.assertNotIn("warning.example", linux_agent.BLOCK_PAGE_WARNING_DOMAINS)
                 self.assertNotIn("127.0.0.1 warning.example", hosts_file.read_text(encoding="utf-8"))
@@ -213,7 +214,11 @@ class AnalyzerDatasetTests(unittest.TestCase):
     def test_linux_applies_warning_and_block_hostnames_together(self):
         with tempfile.TemporaryDirectory() as folder:
             hosts_file = Path(folder) / "hosts"
-            hosts_file.write_text("127.0.0.1 localhost\n", encoding="utf-8")
+            hosts_file.write_text(
+                "127.0.0.1 localhost\n" + linux_agent.POLICY_BEGIN + "\n"
+                "127.0.0.1 warning.example\n::1 warning.example\n" + linux_agent.POLICY_END + "\n",
+                encoding="utf-8",
+            )
             policy = {
                 "revision": "a" * 24,
                 "blocked_domains": ["blocked.example"],
@@ -227,7 +232,30 @@ class AnalyzerDatasetTests(unittest.TestCase):
             hosts = hosts_file.read_text(encoding="utf-8")
             self.assertIn("127.0.0.1 blocked.example", hosts)
             self.assertIn("127.0.0.1 warning.example", hosts)
-            start_server.assert_called_once_with(["blocked.example"], ["warning.example"])
+            start_server.assert_called_once_with(["blocked.example"], ["warning.example"], "a" * 24)
+
+    def test_linux_policy_change_invalidates_old_warning_continue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            allow_file = Path(folder) / "continue.json"
+            hosts_file = Path(folder) / "hosts"
+            hosts_file.write_text(
+                "127.0.0.1 localhost\n" + linux_agent.POLICY_BEGIN + "\n"
+                "127.0.0.1 warning.example\n::1 warning.example\n" + linux_agent.POLICY_END + "\n",
+                encoding="utf-8",
+            )
+            with patch.object(linux_agent, "WEB_FILTER_CONTINUE_PATH", allow_file), \
+                    patch.object(linux_agent, "HOSTS_PATH", hosts_file), \
+                    patch.object(linux_agent, "_start_block_page_servers"), \
+                    patch.object(linux_agent.shutil, "which", return_value=None):
+                linux_agent._grant_temporary_allow("warning.example", "a" * 24)
+                # A newly published Block policy has a new revision, so the
+                # previous warning exception cannot suppress its hosts entry.
+                result = linux_agent.apply_domain_policy({
+                    "revision": "b" * 24,
+                    "blocked_domains": ["warning.example"],
+                })
+            self.assertEqual(result["status"], "applied")
+            self.assertIn("127.0.0.1 warning.example", hosts_file.read_text(encoding="utf-8"))
 
     def test_linux_warning_interstitial_requires_same_origin_and_continues(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -247,6 +275,7 @@ class AnalyzerDatasetTests(unittest.TestCase):
                         patch.object(linux_agent, "HOSTS_PATH", hosts_file), \
                         patch.object(linux_agent, "BLOCK_PAGE_DOMAINS", set()), \
                         patch.object(linux_agent, "BLOCK_PAGE_WARNING_DOMAINS", {"warning.example"}), \
+                        patch.object(linux_agent, "BLOCK_PAGE_POLICY_REVISION", "c" * 24), \
                         patch.object(linux_agent.shutil, "which", return_value=None):
                     request = urllib.request.Request(base, headers={"Host": "warning.example"})
                     with urllib.request.urlopen(request, timeout=3) as response:

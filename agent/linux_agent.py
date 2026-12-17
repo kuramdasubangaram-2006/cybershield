@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 
 ENDPOINT = "https://cybershield-kb.onrender.com/api/agent/events"
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 INSTALL_DIR = Path("/opt/cybershield")
 SCRIPT_PATH = INSTALL_DIR / "linux_agent.py"
 STATE_DIR = Path("/var/lib/cybershield-agent")
@@ -49,6 +49,7 @@ POLICY_END = "# END CYBERSHIELD DOMAIN BLOCK POLICY"
 BLOCK_PAGE_SERVERS = []
 BLOCK_PAGE_DOMAINS = set()
 BLOCK_PAGE_WARNING_DOMAINS = set()
+BLOCK_PAGE_POLICY_REVISION = ""
 BLOCK_PAGE_CERT_DOMAINS = set()
 BLOCK_PAGE_LOADED_CERT_DOMAINS = set()
 BLOCK_PAGE_CERT_CHECK_AT = 0.0
@@ -264,7 +265,7 @@ def _make_warning_page(domain, token):
             "<p>CyberShield records the policy acknowledgement. It does not inspect page content.</p></main></html>")
 
 
-def _active_continue_domains(now=None):
+def _active_continue_domains(revision=None, now=None):
     now = time.time() if now is None else now
     try:
         saved = json.loads(WEB_FILTER_CONTINUE_PATH.read_text(encoding="utf-8"))
@@ -272,10 +273,18 @@ def _active_continue_domains(now=None):
         return set()
     if not isinstance(saved, dict):
         return set()
-    active = {domain.lower() for domain, expiry in saved.items()
-              if isinstance(domain, str) and isinstance(expiry, (int, float)) and expiry > now}
-    cleaned = {domain.lower(): expiry for domain, expiry in saved.items()
-               if isinstance(domain, str) and isinstance(expiry, (int, float)) and expiry > now}
+    # A continuation belongs to the exact policy revision that displayed its
+    # warning. A policy edit (for example Warning -> Block) invalidates it.
+    cleaned = {}
+    for domain, record in saved.items():
+        if not isinstance(domain, str) or not isinstance(record, dict):
+            continue
+        expiry = record.get("expires")
+        saved_revision = record.get("revision")
+        if isinstance(expiry, (int, float)) and expiry > now and isinstance(saved_revision, str):
+            cleaned[domain.lower()] = {"expires": expiry, "revision": saved_revision}
+    active = {domain for domain, record in cleaned.items()
+              if revision is None or record["revision"] == revision}
     if len(cleaned) != len(saved):
         try:
             if cleaned:
@@ -287,7 +296,7 @@ def _active_continue_domains(now=None):
     return active
 
 
-def _grant_temporary_allow(domain):
+def _grant_temporary_allow(domain, revision):
     try:
         saved = json.loads(WEB_FILTER_CONTINUE_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -295,9 +304,11 @@ def _grant_temporary_allow(domain):
     if not isinstance(saved, dict):
         saved = {}
     now = time.time()
-    saved = {host: expiry for host, expiry in saved.items()
-             if isinstance(host, str) and isinstance(expiry, (int, float)) and expiry > now}
-    saved[domain] = now + CONTINUE_SECONDS
+    saved = {host: record for host, record in saved.items()
+             if isinstance(host, str) and isinstance(record, dict)
+             and isinstance(record.get("expires"), (int, float)) and record["expires"] > now
+             and isinstance(record.get("revision"), str)}
+    saved[domain] = {"expires": now + CONTINUE_SECONDS, "revision": revision}
     _remove_managed_hostname(domain)
     secure_write(WEB_FILTER_CONTINUE_PATH, json.dumps(saved, separators=(",", ":")))
     with BLOCK_PAGE_LOCK:
@@ -348,7 +359,7 @@ class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler)
             with CONTINUE_TOKEN_LOCK:
                 if len(CONTINUE_TOKENS) > 4096:
                     CONTINUE_TOKENS.clear()
-                CONTINUE_TOKENS[token] = (host, time.time() + CONTINUE_TOKEN_SECONDS)
+                CONTINUE_TOKENS[token] = (host, BLOCK_PAGE_POLICY_REVISION, time.time() + CONTINUE_TOKEN_SECONDS)
             body = _make_warning_page(host, token).encode("utf-8")
             self.send_response(200)
         elif not blocked:
@@ -389,11 +400,13 @@ class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler)
             token_data = CONTINUE_TOKENS.pop(token, None)
         with BLOCK_PAGE_LOCK:
             is_warning = host in BLOCK_PAGE_WARNING_DOMAINS
-        if not token_data or token_data[0] != host or token_data[1] < time.time() or not is_warning:
+            current_revision = BLOCK_PAGE_POLICY_REVISION
+        if (not token_data or token_data[0] != host or token_data[1] != current_revision
+                or token_data[2] < time.time() or not is_warning):
             self.send_error(403)
             return
         try:
-            _grant_temporary_allow(host)
+            _grant_temporary_allow(host, token_data[1])
             body = ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
                     "<title>CyberShield warning acknowledged</title><main><h1>CyberShield warning acknowledged</h1><p>" + html.escape(host)
                     + " is allowed for 10 minutes.</p><p><a href='https://" + html.escape(host, quote=True) + "/' rel='noreferrer'>Open "
@@ -414,13 +427,14 @@ class _BlockPageHandler(__import__("http.server").server.BaseHTTPRequestHandler)
         return
 
 
-def _start_block_page_servers(domains, warning_domains=()):
-    global BLOCK_PAGE_SERVERS, BLOCK_PAGE_DOMAINS, BLOCK_PAGE_WARNING_DOMAINS, BLOCK_PAGE_CERT_DOMAINS, BLOCK_PAGE_LOADED_CERT_DOMAINS, BLOCK_PAGE_CERT_CHECK_AT
+def _start_block_page_servers(domains, warning_domains=(), revision=""):
+    global BLOCK_PAGE_SERVERS, BLOCK_PAGE_DOMAINS, BLOCK_PAGE_WARNING_DOMAINS, BLOCK_PAGE_POLICY_REVISION, BLOCK_PAGE_CERT_DOMAINS, BLOCK_PAGE_LOADED_CERT_DOMAINS, BLOCK_PAGE_CERT_CHECK_AT
     served_domains = sorted(set(domains) | set(warning_domains))
     if not served_domains:
         with BLOCK_PAGE_LOCK:
             BLOCK_PAGE_DOMAINS = set()
             BLOCK_PAGE_WARNING_DOMAINS = set()
+            BLOCK_PAGE_POLICY_REVISION = revision
         return
     cert_changed = (set(served_domains) != BLOCK_PAGE_CERT_DOMAINS
                     or not WEB_FILTER_LEAF_CERT.is_file()
@@ -471,8 +485,9 @@ def _start_block_page_servers(domains, warning_domains=()):
                 if getattr(server, "server_port", None) == 443:
                     server.socket.context.load_cert_chain(str(WEB_FILTER_LEAF_CERT), str(WEB_FILTER_LEAF_KEY))
             BLOCK_PAGE_LOADED_CERT_DOMAINS = set(BLOCK_PAGE_CERT_DOMAINS)
-    temporary_allow = _active_continue_domains()
+    temporary_allow = _active_continue_domains(revision=revision)
     with BLOCK_PAGE_LOCK:
+        BLOCK_PAGE_POLICY_REVISION = revision
         BLOCK_PAGE_WARNING_DOMAINS = set(warning_domains) - temporary_allow
         BLOCK_PAGE_DOMAINS = set(domains) - temporary_allow
 
@@ -726,8 +741,8 @@ def apply_domain_policy(policy):
     if set(normalized) & set(normalized_warnings):
         return {"revision": revision, "status": "error", "error": "A hostname cannot be both blocked and warned."}
     try:
-        _start_block_page_servers(normalized, normalized_warnings)
-        temporary_allow = _active_continue_domains()
+        _start_block_page_servers(normalized, normalized_warnings, revision)
+        temporary_allow = _active_continue_domains(revision=revision)
         managed_domains = sorted((set(normalized) | set(normalized_warnings)) - temporary_allow)
         original = HOSTS_PATH.read_text(encoding="utf-8")
         lines = original.splitlines()
